@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Centipede Remixed</string>
+    <string name="hud_high_score">HIGH SCORE</string>
+    <string name="hud_score">SCORE</string>
+    <string name="hud_lives">LIVES</string>
+    <string name="hud_shield">ENERGY SHIELD</string>
+    <string name="hud_weapon">WEAPON</string>
+    <string name="hud_weapon_name">PLASMA TWIN-CANNONS</string>
+    <string name="action_deploy">DEPLOY SHIP</string>
+    <string name="action_press_to_start">PRESS TO START</string>
+    <string name="action_resume">RESUME</string>
+    <string name="action_restart">RESTART</string>
+    <string name="action_main_menu">ABORT TO BASE</string>
+    <string name="title_paused">SYSTEM PAUSED</string>
+    <string name="title_game_over">HULL BREACHED</string>
+    <string name="cd_pause">Pause game</string>
+    <string name="cd_sound">Toggle sound effects</string>
+</resources>

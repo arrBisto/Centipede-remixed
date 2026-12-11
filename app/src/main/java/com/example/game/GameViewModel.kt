@@ -1,0 +1,270 @@
+package com.example.game
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.CustomMusicScanner
+import com.example.audio.CyberAudioEngine
+import com.example.audio.MusicTrack
+import com.example.data.ScoreRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class GameViewModel(application: Application) : AndroidViewModel(application), EngineCallbacks {
+
+  private val appContext = application.applicationContext
+  private val scoreRepository = ScoreRepository(appContext)
+  private val audioEngine = CyberAudioEngine(appContext)
+
+  val engine = CyberpedeEngine(this)
+
+  private val _hudState = MutableStateFlow(HudSnapshot())
+  val hudState: StateFlow<HudSnapshot> = _hudState.asStateFlow()
+
+  private val _settingsOpen = MutableStateFlow(false)
+  val settingsOpen: StateFlow<Boolean> = _settingsOpen.asStateFlow()
+
+  private val _musicState = MutableStateFlow(MusicUiState())
+  val musicState: StateFlow<MusicUiState> = _musicState.asStateFlow()
+
+  private var soundEnabled = true
+  private var lastLoadedSourceKey: String? = null
+
+  var frameTick by mutableLongStateOf(0L)
+    private set
+
+  init {
+    audioEngine.onTrackChanged = { title ->
+      _musicState.value = _musicState.value.copy(currentTrackTitle = title)
+      publishHud()
+    }
+
+    viewModelScope.launch {
+      scoreRepository.statsFlow.collect { stats ->
+        soundEnabled = stats.soundEnabled
+        audioEngine.sfxEnabled = stats.soundEnabled
+        audioEngine.sfxVolume = stats.sfxVolume
+        audioEngine.musicEnabled = stats.musicEnabled
+        audioEngine.musicVolume = stats.musicVolume
+        audioEngine.shuffleEnabled = stats.shuffleMusic
+        engine.syncHighScore(stats.highScore)
+
+        _musicState.value =
+          _musicState.value.copy(
+            sfxVolume = stats.sfxVolume,
+            musicEnabled = stats.musicEnabled,
+            musicVolume = stats.musicVolume,
+            shuffleEnabled = stats.shuffleMusic,
+          )
+
+        val sourceKey =
+          when {
+            stats.musicFolderUri != null -> "folder:${stats.musicFolderUri}"
+            stats.customFileUris.isNotEmpty() -> "files:${stats.customFileUris.joinToString("|")}"
+            else -> "builtin"
+          }
+        if (sourceKey != lastLoadedSourceKey) {
+          lastLoadedSourceKey = sourceKey
+          loadCustomSourceFromStats(stats.musicFolderUri, stats.customFileUris)
+        }
+
+        publishHud()
+      }
+    }
+  }
+
+  private fun loadCustomSourceFromStats(folderUriStr: String?, fileUriStrs: List<String>) {
+    viewModelScope.launch {
+      when {
+        folderUriStr != null -> {
+          val treeUri = Uri.parse(folderUriStr)
+          val label = CustomMusicScanner.extractFolderLabel(treeUri)
+          _musicState.value = _musicState.value.copy(isScanning = true, sourceLabel = "Folder: $label")
+          val tracks = withContext(Dispatchers.IO) { CustomMusicScanner.scanFolderForAudio(appContext, treeUri) }
+          audioEngine.setCustomPlaylist(tracks, startPlaying = true)
+          _musicState.value =
+            _musicState.value.copy(
+              isScanning = false,
+              tracks = tracks,
+              sourceLabel = if (tracks.isEmpty()) "Folder: $label (No MP3s)" else "Folder: $label",
+              currentTrackTitle = audioEngine.currentTrackTitle(),
+            )
+        }
+        fileUriStrs.isNotEmpty() -> {
+          _musicState.value = _musicState.value.copy(isScanning = true, sourceLabel = "Selected Tracks")
+          val tracks =
+            withContext(Dispatchers.IO) {
+              fileUriStrs.mapNotNull { str -> CustomMusicScanner.resolveSingleFileTrack(appContext, Uri.parse(str)) }
+            }
+          audioEngine.setCustomPlaylist(tracks, startPlaying = true)
+          _musicState.value =
+            _musicState.value.copy(
+              isScanning = false,
+              tracks = tracks,
+              sourceLabel = "Selected MP3s (${tracks.size})",
+              currentTrackTitle = audioEngine.currentTrackTitle(),
+            )
+        }
+        else -> {
+          audioEngine.setCustomPlaylist(emptyList(), startPlaying = false)
+          _musicState.value =
+            _musicState.value.copy(
+              isScanning = false,
+              tracks = emptyList(),
+              sourceLabel = "Built-in Cyber Rain",
+              currentTrackTitle = null,
+            )
+        }
+      }
+    }
+  }
+
+  fun stepFrame(dtSec: Float) {
+    if (!_settingsOpen.value) {
+      engine.step(dtSec)
+      frameTick += 1L
+      publishHud()
+    }
+  }
+
+  fun startNewGame() {
+    audioEngine.playPowerStart()
+    engine.startNewGame()
+    publishHud()
+  }
+
+  fun setForegroundActive(active: Boolean) {
+    audioEngine.setForegroundActive(active)
+  }
+
+  fun pauseGame() {
+    engine.pauseGame()
+    publishHud()
+  }
+
+  fun resumeGame() {
+    engine.resumeGame()
+    publishHud()
+  }
+
+  fun returnToMenu() {
+    engine.returnToMenu()
+    publishHud()
+  }
+
+  fun openSettings() {
+    if (engine.phase == GamePhase.PLAYING || engine.phase == GamePhase.WAVE_TRANSITION) {
+      engine.pauseGame()
+      publishHud()
+    }
+    _settingsOpen.value = true
+  }
+
+  fun closeSettings() {
+    _settingsOpen.value = false
+  }
+
+  fun toggleSound() {
+    val next = !soundEnabled
+    soundEnabled = next
+    audioEngine.sfxEnabled = next
+    viewModelScope.launch { scoreRepository.setSoundEnabled(next) }
+    publishHud()
+  }
+
+  fun setSfxVolume(volume: Float) {
+    val clamped = volume.coerceIn(0f, 1f)
+    audioEngine.sfxVolume = clamped
+    _musicState.value = _musicState.value.copy(sfxVolume = clamped)
+    viewModelScope.launch { scoreRepository.setSfxVolume(clamped) }
+  }
+
+  fun setMusicEnabled(enabled: Boolean) {
+    audioEngine.musicEnabled = enabled
+    _musicState.value = _musicState.value.copy(musicEnabled = enabled)
+    viewModelScope.launch { scoreRepository.setMusicEnabled(enabled) }
+    publishHud()
+  }
+
+  fun setMusicVolume(volume: Float) {
+    val clamped = volume.coerceIn(0f, 1f)
+    audioEngine.musicVolume = clamped
+    _musicState.value = _musicState.value.copy(musicVolume = clamped)
+    viewModelScope.launch { scoreRepository.setMusicVolume(clamped) }
+  }
+
+  fun setShuffleMusic(shuffle: Boolean) {
+    audioEngine.shuffleEnabled = shuffle
+    _musicState.value = _musicState.value.copy(shuffleEnabled = shuffle)
+    viewModelScope.launch { scoreRepository.setShuffleMusic(shuffle) }
+  }
+
+  fun onMusicFolderPicked(treeUri: Uri) {
+    CustomMusicScanner.takePersistableFolderPermission(appContext, treeUri)
+    viewModelScope.launch { scoreRepository.setMusicFolderUri(treeUri.toString()) }
+  }
+
+  fun onMusicFilesPicked(fileUris: List<Uri>) {
+    if (fileUris.isEmpty()) return
+    fileUris.forEach { CustomMusicScanner.takePersistableFilePermission(appContext, it) }
+    viewModelScope.launch { scoreRepository.setCustomFileUris(fileUris.map { it.toString() }) }
+  }
+
+  fun clearCustomMusic() {
+    viewModelScope.launch { scoreRepository.clearCustomMusic() }
+  }
+
+  fun nextTrack() = audioEngine.nextTrack()
+
+  fun previousTrack() = audioEngine.previousTrack()
+
+  fun playTrackAt(index: Int) = audioEngine.playTrackAt(index)
+
+  fun onDragMove(dxCells: Float, dyCells: Float) {
+    engine.movePlayerByDelta(dxCells, dyCells)
+  }
+
+  private fun publishHud() {
+    val next =
+      engine
+        .hudSnapshot(soundEnabled)
+        .copy(
+          musicEnabled = _musicState.value.musicEnabled,
+          nowPlayingTrack = _musicState.value.currentTrackTitle ?: audioEngine.currentTrackTitle(),
+        )
+    if (next != _hudState.value) {
+      _hudState.value = next
+    }
+  }
+
+  override fun onLaserFired() = audioEngine.playLaser()
+
+  override fun onMushroomHit() = audioEngine.playMushroomHit()
+
+  override fun onExplosion() = audioEngine.playExplosion()
+
+  override fun onCentipedeSplit() = audioEngine.playSplit()
+
+  override fun onShieldHit() = audioEngine.playShieldHit()
+
+  override fun onWaveClear() = audioEngine.playWaveClear()
+
+  override fun onFleaSpawn() = audioEngine.playFleaDrop()
+
+  override fun onGameOver(finalScore: Int, finalWave: Int) {
+    viewModelScope.launch { scoreRepository.recordRunResult(finalScore, finalWave) }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    audioEngine.release()
+  }
+}
