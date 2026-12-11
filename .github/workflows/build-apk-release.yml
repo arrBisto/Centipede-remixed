@@ -1,0 +1,137 @@
+name: Build & Release Centipede Remixed APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag (e.g. v1.0.1). Leave blank for v1.0.<run_number>."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Test & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Android keystores
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # 1. Restore debug.keystore (ignored by .gitignore) from debug.keystore.base64
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -noprompt -v -keystore debug.keystore \
+                -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass android -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          # 2. Configure release signing keystore (uses GitHub Secrets if set, else generates a valid upload key)
+          RELEASE_KS="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "$SECRET_KEYSTORE_B64" | base64 -d > "$RELEASE_KS"
+            echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            DEFAULT_PASS="centipede-remixed-release-key"
+            keytool -genkeypair -noprompt -v -keystore "$RELEASE_KS" \
+              -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$DEFAULT_PASS" -keypass "$DEFAULT_PASS" \
+              -dname "CN=Centipede Remixed,O=Android,C=US"
+            echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$DEFAULT_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build Release & Debug APKs
+        run: ./gradlew :app:assembleRelease :app:assembleDebug
+
+      - name: Stage APK outputs for release
+        run: |
+          mkdir -p release-artifacts
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          if [ -z "$RELEASE_APK" ]; then
+            echo "Release APK not found!"
+            exit 1
+          fi
+          cp "$RELEASE_APK" release-artifacts/Centipede-Remixed-release.apk
+          if [ -n "$DEBUG_APK" ]; then
+            cp "$DEBUG_APK" release-artifacts/Centipede-Remixed-debug.apk
+          fi
+          ls -lh release-artifacts/
+
+      - name: Upload APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: centipede-remixed-apks
+          path: release-artifacts/*.apk
+
+      - name: Determine Release Tag
+        if: github.event_name != 'pull_request'
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release with Downloadable APKs
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Centipede Remixed (${{ steps.meta.outputs.tag }})
+          body: |
+            Automated Android APK build for **Centipede Remixed**.
+
+            ### Downloads
+            - **Centipede-Remixed-release.apk** — Signed release APK ready to install on Android devices.
+            - **Centipede-Remixed-debug.apk** — Debug APK build.
+          files: |
+            release-artifacts/Centipede-Remixed-release.apk
+            release-artifacts/Centipede-Remixed-debug.apk
+          generate_release_notes: true
+          make_latest: true

@@ -143,6 +143,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
 
   fun setForegroundActive(active: Boolean) {
     audioEngine.setForegroundActive(active)
+    if (!active && engine.score > 0) {
+      viewModelScope.launch { scoreRepository.recordRunResult(engine.score, engine.wave) }
+    }
   }
 
   fun pauseGame() {
@@ -156,6 +159,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun returnToMenu() {
+    if (engine.score > 0) {
+      viewModelScope.launch { scoreRepository.recordRunResult(engine.score, engine.wave) }
+    }
     engine.returnToMenu()
     publishHud()
   }

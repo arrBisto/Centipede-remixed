@@ -159,6 +159,8 @@ class CyberAudioEngine(private val context: Context) {
         if (customPlaylist.size > 1) {
           nextTrack()
         } else {
+          customPlaylist = emptyList()
+          onTrackChanged?.invoke(null)
           syncMusicPlayback()
         }
         true
