@@ -4,10 +4,17 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.util.Log
 import com.example.R
 import kotlin.random.Random
 
 class CyberAudioEngine(private val context: Context) {
+
+  companion object {
+    private const val TAG = "CyberAudioEngine"
+    const val TRACK_VOID_MENU = "THE VOID MENU"
+    const val TRACK_NEON_ARMORY = "NEON ARMORY"
+  }
 
   private val soundPool: SoundPool
   private val laserId: Int
@@ -19,12 +26,18 @@ class CyberAudioEngine(private val context: Context) {
   private val powerStartId: Int
   private val fleaDropId: Int
 
-  private var ambientPlayer: MediaPlayer? = null
+  private var menuPlayer: MediaPlayer? = null
+  private var gameBuiltInPlayer: MediaPlayer? = null
   private var customPlayer: MediaPlayer? = null
+
+  @Volatile private var menuPrepared: Boolean = false
+  @Volatile private var gamePrepared: Boolean = false
+  @Volatile private var customPrepared: Boolean = false
 
   private var customPlaylist: List<MusicTrack> = emptyList()
   private var currentTrackIndex: Int = 0
   private var isForeground: Boolean = true
+  private var isMenuMode: Boolean = true
 
   @Volatile
   var sfxEnabled: Boolean = true
@@ -55,12 +68,12 @@ class CyberAudioEngine(private val context: Context) {
   private var lastHitMs: Long = 0L
 
   init {
-    val attrs =
+    val sfxAttrs =
       AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_GAME)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
-    soundPool = SoundPool.Builder().setMaxStreams(12).setAudioAttributes(attrs).build()
+    soundPool = SoundPool.Builder().setMaxStreams(10).setAudioAttributes(sfxAttrs).build()
     laserId = soundPool.load(context, R.raw.sfx_laser, 1)
     mushroomHitId = soundPool.load(context, R.raw.sfx_mushroom_hit, 1)
     explosionId = soundPool.load(context, R.raw.sfx_explosion, 1)
@@ -70,16 +83,126 @@ class CyberAudioEngine(private val context: Context) {
     powerStartId = soundPool.load(context, R.raw.sfx_power_start, 1)
     fleaDropId = soundPool.load(context, R.raw.sfx_flea_drop, 1)
 
-    ambientPlayer =
-      MediaPlayer.create(context, R.raw.ambient_cyber_rain)?.apply {
-        isLooping = true
-        setVolume(0.24f * musicVolume, 0.24f * musicVolume)
+    prepareBuiltInMenuPlayer()
+    prepareBuiltInGamePlayer()
+    notifyActiveTrack()
+  }
+
+  private fun musicAudioAttributes(): AudioAttributes =
+    AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+      .build()
+
+  private fun prepareBuiltInMenuPlayer() {
+    releaseMenuPlayer()
+    menuPlayer =
+      createAsyncRawPlayer(
+        resId = R.raw.music_void_menu,
+        label = TRACK_VOID_MENU,
+        onPrepared = { mp ->
+          menuPrepared = true
+          val vol = musicVolume.coerceIn(0f, 1f)
+          mp.setVolume(vol, vol)
+          Log.d(TAG, "Prepared $TRACK_VOID_MENU (duration=${mp.duration}ms)")
+          syncMusicPlayback()
+        },
+        onError = {
+          menuPrepared = false
+          releaseMenuPlayer()
+        },
+      )
+  }
+
+  private fun prepareBuiltInGamePlayer() {
+    releaseGamePlayer()
+    gameBuiltInPlayer =
+      createAsyncRawPlayer(
+        resId = R.raw.music_neon_armory,
+        label = TRACK_NEON_ARMORY,
+        onPrepared = { mp ->
+          gamePrepared = true
+          val vol = musicVolume.coerceIn(0f, 1f)
+          mp.setVolume(vol, vol)
+          Log.d(TAG, "Prepared $TRACK_NEON_ARMORY (duration=${mp.duration}ms)")
+          syncMusicPlayback()
+        },
+        onError = {
+          gamePrepared = false
+          releaseGamePlayer()
+        },
+      )
+  }
+
+  private fun createAsyncRawPlayer(
+    resId: Int,
+    label: String,
+    onPrepared: (MediaPlayer) -> Unit,
+    onError: () -> Unit,
+  ): MediaPlayer? {
+    val player = MediaPlayer()
+    return try {
+      player.setAudioAttributes(musicAudioAttributes())
+      player.isLooping = true
+      val afd = context.resources.openRawResourceFd(resId)
+      try {
+        player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+      } finally {
+        afd.close()
       }
+      player.setOnPreparedListener { mp ->
+        onPrepared(mp)
+      }
+      player.setOnErrorListener { _, what, extra ->
+        Log.e(TAG, "MediaPlayer error for $label: what=$what extra=$extra")
+        onError()
+        true
+      }
+      player.prepareAsync()
+      player
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to initialize MediaPlayer for $label", e)
+      try {
+        player.release()
+      } catch (_: Exception) {
+      }
+      null
+    }
+  }
+
+  fun setMenuMode(menu: Boolean) {
+    if (isMenuMode == menu) {
+      syncMusicPlayback()
+      return
+    }
+    isMenuMode = menu
+    if (menu) {
+      if (menuPlayer == null) prepareBuiltInMenuPlayer()
+      try {
+        if (menuPrepared && menuPlayer?.isPlaying == false) {
+          menuPlayer?.seekTo(0)
+        }
+      } catch (_: IllegalStateException) {
+      }
+    } else if (customPlaylist.isEmpty()) {
+      if (gameBuiltInPlayer == null) prepareBuiltInGamePlayer()
+      try {
+        if (gamePrepared && gameBuiltInPlayer?.isPlaying == false) {
+          gameBuiltInPlayer?.seekTo(0)
+        }
+      } catch (_: IllegalStateException) {
+      }
+    }
     syncMusicPlayback()
+    notifyActiveTrack()
   }
 
   fun setForegroundActive(active: Boolean) {
     isForeground = active
+    if (active) {
+      if (menuPlayer == null) prepareBuiltInMenuPlayer()
+      if (gameBuiltInPlayer == null) prepareBuiltInGamePlayer()
+    }
     syncMusicPlayback()
   }
 
@@ -92,15 +215,15 @@ class CyberAudioEngine(private val context: Context) {
     releaseCustomPlayer()
 
     if (tracks.isEmpty()) {
-      onTrackChanged?.invoke(null)
       syncMusicPlayback()
+      notifyActiveTrack()
       return
     }
 
     if (startPlaying) {
       loadAndPlayCustomTrack(0)
     } else {
-      onTrackChanged?.invoke(tracks.firstOrNull()?.title)
+      notifyActiveTrack()
     }
   }
 
@@ -128,7 +251,16 @@ class CyberAudioEngine(private val context: Context) {
     loadAndPlayCustomTrack(index)
   }
 
-  fun currentTrackTitle(): String? = customPlaylist.getOrNull(currentTrackIndex)?.title
+  fun currentTrackTitle(): String =
+    when {
+      isMenuMode -> TRACK_VOID_MENU
+      customPlaylist.isNotEmpty() -> customPlaylist.getOrNull(currentTrackIndex)?.title ?: TRACK_NEON_ARMORY
+      else -> TRACK_NEON_ARMORY
+    }
+
+  private fun notifyActiveTrack() {
+    onTrackChanged?.invoke(currentTrackTitle())
+  }
 
   private fun loadAndPlayCustomTrack(index: Int) {
     val track = customPlaylist.getOrNull(index) ?: return
@@ -136,42 +268,41 @@ class CyberAudioEngine(private val context: Context) {
 
     val player = MediaPlayer()
     try {
-      player.setAudioAttributes(
-        AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_GAME)
-          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-          .build()
-      )
+      player.setAudioAttributes(musicAudioAttributes())
       player.setDataSource(context, track.uri)
       player.setOnPreparedListener { mp ->
         customPlayer = mp
+        customPrepared = true
         applyVolumes()
-        if (musicEnabled && isForeground) {
-          mp.start()
-        }
         syncMusicPlayback()
+        notifyActiveTrack()
       }
       player.setOnCompletionListener {
         nextTrack()
       }
-      player.setOnErrorListener { _, _, _ ->
+      player.setOnErrorListener { _, what, extra ->
+        Log.e(TAG, "Custom track error (${track.title}): what=$what extra=$extra")
         releaseCustomPlayer()
         if (customPlaylist.size > 1) {
           nextTrack()
         } else {
           customPlaylist = emptyList()
-          onTrackChanged?.invoke(null)
           syncMusicPlayback()
+          notifyActiveTrack()
         }
         true
       }
+      customPlayer = player
       player.prepareAsync()
-      onTrackChanged?.invoke(track.title)
-    } catch (_: Exception) {
+      notifyActiveTrack()
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to load custom track ${track.title}", e)
       try {
         player.release()
       } catch (_: Exception) {
       }
+      customPlayer = null
+      customPrepared = false
       syncMusicPlayback()
     }
   }
@@ -179,52 +310,98 @@ class CyberAudioEngine(private val context: Context) {
   private fun applyVolumes() {
     val vol = musicVolume.coerceIn(0f, 1f)
     try {
-      customPlayer?.setVolume(vol, vol)
-      val ambientGain = if (customPlaylist.isNotEmpty() && customPlayer != null) 0.08f else 0.26f
-      ambientPlayer?.setVolume(ambientGain * vol, ambientGain * vol)
+      if (menuPrepared) menuPlayer?.setVolume(vol, vol)
+    } catch (_: IllegalStateException) {
+    }
+    try {
+      if (gamePrepared) gameBuiltInPlayer?.setVolume(vol, vol)
+    } catch (_: IllegalStateException) {
+    }
+    try {
+      if (customPrepared) customPlayer?.setVolume(vol, vol)
     } catch (_: IllegalStateException) {
     }
   }
 
   private fun syncMusicPlayback() {
-    applyVolumes()
     val shouldPlayMusic = musicEnabled && isForeground
-    val hasCustom = customPlaylist.isNotEmpty() && customPlayer != null
+    val useCustom = !isMenuMode && customPlaylist.isNotEmpty() && customPrepared && customPlayer != null
 
-    try {
-      if (hasCustom) {
-        val cp = customPlayer!!
-        if (shouldPlayMusic) {
-          if (!cp.isPlaying) cp.start()
-        } else {
-          if (cp.isPlaying) cp.pause()
-        }
-        // Keep subtle rain bed underneath if SFX is enabled, or pause if music disabled
-        val ap = ambientPlayer
-        if (ap != null) {
-          if (sfxEnabled && isForeground) {
-            if (!ap.isPlaying) ap.start()
-          } else {
-            if (ap.isPlaying) ap.pause()
+    applyVolumes()
+
+    // Splash / Menu track ("The Void Menu")
+    menuPlayer?.let { mp ->
+      if (menuPrepared) {
+        try {
+          if (shouldPlayMusic && isMenuMode) {
+            if (!mp.isPlaying) {
+              mp.start()
+              Log.d(TAG, "Started $TRACK_VOID_MENU")
+            }
+          } else if (mp.isPlaying) {
+            mp.pause()
           }
-        }
-      } else {
-        val ap = ambientPlayer
-        if (ap != null) {
-          if ((musicEnabled || sfxEnabled) && isForeground) {
-            if (!ap.isPlaying) ap.start()
-          } else {
-            if (ap.isPlaying) ap.pause()
-          }
+        } catch (e: IllegalStateException) {
+          Log.w(TAG, "Menu playback state error", e)
         }
       }
-    } catch (_: IllegalStateException) {
+    }
+
+    // Built-in Gameplay track ("Neon Armory")
+    gameBuiltInPlayer?.let { gp ->
+      if (gamePrepared) {
+        try {
+          if (shouldPlayMusic && !isMenuMode && !useCustom) {
+            if (!gp.isPlaying) {
+              gp.start()
+              Log.d(TAG, "Started $TRACK_NEON_ARMORY")
+            }
+          } else if (gp.isPlaying) {
+            gp.pause()
+          }
+        } catch (e: IllegalStateException) {
+          Log.w(TAG, "Game playback state error", e)
+        }
+      }
+    }
+
+    // Custom MP3 override during gameplay
+    customPlayer?.let { cp ->
+      if (customPrepared) {
+        try {
+          if (shouldPlayMusic && useCustom) {
+            if (!cp.isPlaying) cp.start()
+          } else if (cp.isPlaying) {
+            cp.pause()
+          }
+        } catch (e: IllegalStateException) {
+          Log.w(TAG, "Custom playback state error", e)
+        }
+      }
     }
   }
 
-  private fun releaseCustomPlayer() {
+  private fun releaseMenuPlayer() {
+    menuPrepared = false
     try {
-      customPlayer?.stop()
+      menuPlayer?.release()
+    } catch (_: Exception) {
+    }
+    menuPlayer = null
+  }
+
+  private fun releaseGamePlayer() {
+    gamePrepared = false
+    try {
+      gameBuiltInPlayer?.release()
+    } catch (_: Exception) {
+    }
+    gameBuiltInPlayer = null
+  }
+
+  private fun releaseCustomPlayer() {
+    customPrepared = false
+    try {
       customPlayer?.release()
     } catch (_: Exception) {
     }
@@ -234,16 +411,16 @@ class CyberAudioEngine(private val context: Context) {
   fun playLaser() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
     val now = System.currentTimeMillis()
-    if (now - lastLaserMs < 90L) return
+    if (now - lastLaserMs < 95L) return
     lastLaserMs = now
-    val v = 0.30f * sfxVolume
+    val v = 0.28f * sfxVolume
     soundPool.play(laserId, v, v, 1, 0, 0.98f + (now % 5) * 0.01f)
   }
 
   fun playMushroomHit() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
     val now = System.currentTimeMillis()
-    if (now - lastHitMs < 42L) return
+    if (now - lastHitMs < 48L) return
     lastHitMs = now
     val v = 0.45f * sfxVolume
     soundPool.play(mushroomHitId, v, v, 1, 0, 0.96f + (now % 9) * 0.01f)
@@ -275,7 +452,7 @@ class CyberAudioEngine(private val context: Context) {
 
   fun playPowerStart() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.78f * sfxVolume
+    val v = 0.82f * sfxVolume
     soundPool.play(powerStartId, v, v, 3, 0, 1.0f)
   }
 
@@ -287,12 +464,8 @@ class CyberAudioEngine(private val context: Context) {
 
   fun release() {
     releaseCustomPlayer()
-    try {
-      ambientPlayer?.stop()
-      ambientPlayer?.release()
-    } catch (_: Exception) {
-    }
-    ambientPlayer = null
+    releaseMenuPlayer()
+    releaseGamePlayer()
     soundPool.release()
   }
 }

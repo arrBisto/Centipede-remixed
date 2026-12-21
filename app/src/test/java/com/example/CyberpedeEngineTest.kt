@@ -156,4 +156,52 @@ class CyberpedeEngineTest {
     assertEquals(com.example.game.SectorBiome.REACTOR_CORE, com.example.game.SectorBiome.forWave(4))
     assertEquals(com.example.game.SectorBiome.CYBER_GRID, com.example.game.SectorBiome.forWave(5))
   }
+
+  @Test
+  fun weaponCrate_grantsSpecialWeaponForFiveSeconds() {
+    val engine = createEngine()
+    engine.startNewGame()
+    engine.mushrooms.clear()
+    engine.chains.clear()
+    engine.chains.add(
+      CentipedeChain(
+        id = 905,
+        segments =
+          mutableListOf(
+            CentipedeSegment(
+              id = 906,
+              col = 0,
+              row = 0,
+              prevCol = 0,
+              prevRow = 0,
+              dirX = 1,
+              dirY = 1,
+              isHead = true,
+              visualX = 0f,
+              visualY = 0f,
+              angleDeg = -90f,
+            )
+          ),
+        speedCellsPerSec = 0.01f,
+      )
+    )
+
+    engine.droppedCrates.add(
+      com.example.game.DroppedCrate(
+        id = 999,
+        type = com.example.game.CrateType.WEAPON,
+        x = engine.playerX,
+        y = engine.playerY - 3.0f,
+      )
+    )
+
+    repeat(20) { engine.step(0.02f) }
+    assertTrue(engine.activeWeapon != com.example.game.WeaponType.TWIN_PLASMA)
+    assertTrue(engine.weaponTimer in 3.5f..GameConfig.WEAPON_CRATE_DURATION_SEC)
+
+    // Advance past 5.0 seconds total to confirm revert to TWIN_PLASMA
+    repeat(130) { engine.step(0.04f) }
+    assertEquals(com.example.game.WeaponType.TWIN_PLASMA, engine.activeWeapon)
+    assertEquals(0f, engine.weaponTimer, 0.001f)
+  }
 }

@@ -19,6 +19,8 @@ object GameConfig {
   const val INITIAL_LIVES = 3
   const val MAX_LIVES = 4
   const val EXTRA_LIFE_STEP = 15000
+  const val WEAPON_CRATE_DURATION_SEC = 5.0f
+  const val BURN_DOT_DURATION_SEC = 5.0f
 }
 
 enum class GamePhase {
@@ -92,6 +94,8 @@ data class Mushroom(
   val variant: MushroomVariant,
   var hp: Int = 4,
   var hitFlash: Float = 0f,
+  var burnTimer: Float = 0f,
+  var burnTick: Float = 0f,
 )
 
 data class CentipedeSegment(
@@ -107,6 +111,8 @@ data class CentipedeSegment(
   var visualY: Float,
   var angleDeg: Float,
   var hitFlash: Float = 0f,
+  var burnTimer: Float = 0f,
+  var burnTick: Float = 0f,
 )
 
 data class CentipedeChain(
@@ -116,12 +122,98 @@ data class CentipedeChain(
   var stepProgress: Float = 0f,
 )
 
+enum class CrateType {
+  BONUS_2X,
+  HEALTH,
+  WEAPON,
+}
+
+enum class WeaponType(
+  val displayName: String,
+  val hudBadge: String,
+  val accentColor: Color,
+) {
+  TWIN_PLASMA("TWIN PLASMA", "PLASMA", NeonCyan),
+  GREEN_LASER("VOID LASER", "LASER", ToxicGreen),
+  THUNDER_ARC("THUNDER ARC", "ARC", Color(0xFF9E8CFF)),
+  FLAME_THROWER("FLAMETHROWER", "FLAME", Color(0xFFFF7A26)),
+  EXPLOSIVE_MG("EXPLOSIVE MG", "MG-EXP", PlasmaAmber),
+}
+
+enum class VfxSheet {
+  LASER,
+  THUNDER,
+  FLAME,
+  MG,
+}
+
+data class SpriteVfxEffect(
+  val sheet: VfxSheet,
+  var x: Float,
+  var y: Float,
+  var age: Float = 0f,
+  val duration: Float,
+  val startFrame: Int = 5,
+  val endFrame: Int = 7,
+  val sizeCells: Float = 2.6f,
+  val additive: Boolean = false,
+)
+
+data class ChainArcBeam(
+  val x1: Float,
+  val y1: Float,
+  val x2: Float,
+  val y2: Float,
+  var life: Float,
+  val maxLife: Float,
+  val seed: Int,
+)
+
+data class ActiveBeamVisual(
+  val type: WeaponType,
+  val originX: Float,
+  val originY: Float,
+  val endX: Float,
+  val endY: Float,
+  var age: Float = 0f,
+  val duration: Float = 0.22f,
+)
+
+data class BonusAlien(
+  var x: Float,
+  var y: Float,
+  val baseY: Float,
+  var vx: Float,
+  var hp: Int = 3,
+  var hitFlash: Float = 0f,
+  var bobPhase: Float = 0f,
+  var burnTimer: Float = 0f,
+  var burnTick: Float = 0f,
+)
+
+data class DroppedCrate(
+  val id: Int,
+  val type: CrateType,
+  var x: Float,
+  var y: Float,
+  var life: Float = 12.0f,
+  val maxLife: Float = 12.0f,
+  var bobPhase: Float = 0f,
+  var hitFlash: Float = 0f,
+)
+
 data class PlasmaBolt(
   val id: Int,
   var x: Float,
   var y: Float,
   val prevY: Float,
   val isLeftCannon: Boolean,
+  val vx: Float = 0f,
+  val speed: Float = 29f,
+  val explosive: Boolean = false,
+  val vfxSheet: VfxSheet? = null,
+  val vfxAge: Float = 0f,
+  val hitIds: MutableSet<Int> = mutableSetOf(),
 )
 
 data class CyberSpider(
@@ -133,6 +225,8 @@ data class CyberSpider(
   var hitFlash: Float = 0f,
   var legPhase: Float = 0f,
   var dirChangeTimer: Float = 0.7f,
+  var burnTimer: Float = 0f,
+  var burnTick: Float = 0f,
 )
 
 data class CyberFlea(
@@ -142,6 +236,8 @@ data class CyberFlea(
   var hp: Int = 2,
   var hitFlash: Float = 0f,
   var lastSpawnedRow: Int = -1,
+  var burnTimer: Float = 0f,
+  var burnTick: Float = 0f,
 )
 
 data class Particle(
@@ -206,6 +302,8 @@ data class HudSnapshot(
   val shieldPercent: Int = 100,
   val weaponLabel: String = "PLASMA TWIN-CANNONS",
   val weaponTier: String = "MK-I",
+  val doubleScoreTimeLeft: Float = 0f,
+  val weaponTimeLeft: Float = 0f,
   val soundEnabled: Boolean = true,
   val musicEnabled: Boolean = true,
   val nowPlayingTrack: String? = null,
@@ -217,8 +315,9 @@ data class MusicUiState(
   val musicEnabled: Boolean = true,
   val musicVolume: Float = 0.7f,
   val shuffleEnabled: Boolean = false,
-  val sourceLabel: String = "Built-in Cyber Rain",
+  val hapticsEnabled: Boolean = true,
+  val sourceLabel: String = "Built-in: Neon Armory",
   val tracks: List<com.example.audio.MusicTrack> = emptyList(),
-  val currentTrackTitle: String? = null,
+  val currentTrackTitle: String? = "THE VOID MENU",
   val isScanning: Boolean = false,
 )

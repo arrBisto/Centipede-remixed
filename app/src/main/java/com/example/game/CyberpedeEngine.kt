@@ -8,11 +8,21 @@ import com.example.ui.theme.PlasmaAmber
 import com.example.ui.theme.ToxicGreen
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.random.Random
+
+/** Zero-allocation fast math helpers (precomputed trig LUT + squared-distance checks). */
+private object FastMath {
+  private const val LUT_SIZE = 256
+  private const val LUT_MASK = LUT_SIZE - 1
+  private const val RAD_TO_IDX = LUT_SIZE / (2f * PI.toFloat())
+  private val sinLut = FloatArray(LUT_SIZE) { i -> kotlin.math.sin((i * 2.0 * PI) / LUT_SIZE).toFloat() }
+  private val cosLut = FloatArray(LUT_SIZE) { i -> kotlin.math.cos((i * 2.0 * PI) / LUT_SIZE).toFloat() }
+
+  fun sin(rad: Float): Float = sinLut[(rad * RAD_TO_IDX).toInt() and LUT_MASK]
+  fun cos(rad: Float): Float = cosLut[(rad * RAD_TO_IDX).toInt() and LUT_MASK]
+  fun distSq(dx: Float, dy: Float): Float = dx * dx + dy * dy
+}
 
 interface EngineCallbacks {
   fun onLaserFired()
@@ -88,21 +98,42 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
   var flea: CyberFlea? = null
     private set
 
+  var bonusAlien: BonusAlien? = null
+    private set
+
+  val droppedCrates = mutableListOf<DroppedCrate>()
+
+  var doubleScoreTimer: Float = 0f
+    private set
+
+  var activeWeapon: WeaponType = WeaponType.TWIN_PLASMA
+    private set
+
+  var weaponTimer: Float = 0f
+    private set
+
   val particles = mutableListOf<Particle>()
   val shockwaves = mutableListOf<ShockwaveRing>()
   val scorches = mutableListOf<FloorScorch>()
   val callouts = mutableListOf<FloatingCallout>()
   val rainStreaks = mutableListOf<RainStreak>()
   val floorGrates = mutableListOf<FloorGrate>()
+  val vfxEffects = mutableListOf<SpriteVfxEffect>()
+  val chainArcs = mutableListOf<ChainArcBeam>()
+  var activeBeam: ActiveBeamVisual? = null
+    private set
 
   // Timers & difficulty scaling
   private var fireCooldown = 0f
   private var spiderSpawnTimer = 6.5f
   private var fleaCooldownTimer = 3.0f
+  private var alienSpawnTimer = 11.0f
   private var waveClearDelay = 0f
   private var runDurationSec = 0f
   private var waveDurationSec = 0f
   private var hunterSpawnTimer = 24f
+  private var lastCrateWeapon: WeaponType? = null
+  private var weaponPhaseSec = 0f
 
   init {
     initAmbientDeck()
@@ -166,6 +197,10 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     fireCooldown = 0.08f
     spiderSpawnTimer = 6.0f
     fleaCooldownTimer = 3.5f
+    alienSpawnTimer = 10f + rng.nextFloat() * 5f
+    doubleScoreTimer = 0f
+    activeWeapon = WeaponType.TWIN_PLASMA
+    weaponTimer = 0f
     waveClearDelay = 0f
     waveBannerTimer = 1.8f
     runDurationSec = 0f
@@ -173,14 +208,20 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     hunterSpawnTimer = 24f
 
     bolts.clear()
+    droppedCrates.clear()
     particles.clear()
     shockwaves.clear()
     scorches.clear()
     callouts.clear()
+    vfxEffects.clear()
+    chainArcs.clear()
+    activeBeam = null
+    weaponPhaseSec = 0f
     chains.clear()
     mushrooms.clear()
     spider = null
     flea = null
+    bonusAlien = null
 
     spawnInitialMushrooms(count = 34)
     spawnCentipedeWave(waveNum = 1)
@@ -202,12 +243,21 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
   fun returnToMenu() {
     phase = GamePhase.START
     bolts.clear()
+    droppedCrates.clear()
     particles.clear()
     shockwaves.clear()
     scorches.clear()
     callouts.clear()
+    vfxEffects.clear()
+    chainArcs.clear()
+    activeBeam = null
+    weaponPhaseSec = 0f
     spider = null
     flea = null
+    bonusAlien = null
+    doubleScoreTimer = 0f
+    activeWeapon = WeaponType.TWIN_PLASMA
+    weaponTimer = 0f
     setupDemoBackdrop()
   }
 
@@ -220,13 +270,11 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
   fun step(rawDt: Float) {
     val dt = rawDt.coerceIn(0.001f, 0.05f)
     elapsedSec += dt
-    updateRain(dt)
 
     if (phase == GamePhase.START) {
-      // Gently animate centipede in background preview
-      updateCentipedes(dt * 0.55f, allowCollisions = false)
       return
     }
+    updateRain(dt)
     if (phase == GamePhase.PAUSED || phase == GamePhase.GAME_OVER) {
       updateParticles(dt)
       screenShake = (screenShake - dt * 2.5f).coerceAtLeast(0f)
@@ -264,11 +312,33 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
       hunterSpawnTimer = (22f - wave * 1.2f).coerceIn(10f, 22f)
     }
 
-    // Auto-fire twin plasma cannons
-    val fireInterval = if (wave >= 4) 0.132f else 0.155f
+    // Active bonus & weapon timers
+    if (doubleScoreTimer > 0f) {
+      doubleScoreTimer = (doubleScoreTimer - dt).coerceAtLeast(0f)
+    }
+    if (weaponTimer > 0f) {
+      weaponTimer = (weaponTimer - dt).coerceAtLeast(0f)
+      weaponPhaseSec += dt
+      if (weaponTimer <= 0f) {
+        activeWeapon = WeaponType.TWIN_PLASMA
+        activeBeam = null
+        weaponPhaseSec = 0f
+      }
+    }
+
+    // Auto-fire active weapon
+    val baseInterval = if (wave >= 4) 0.132f else 0.155f
+    val fireInterval =
+      when (activeWeapon) {
+        WeaponType.TWIN_PLASMA -> baseInterval
+        WeaponType.GREEN_LASER -> 0.16f
+        WeaponType.THUNDER_ARC -> 0.24f
+        WeaponType.FLAME_THROWER -> 0.11f
+        WeaponType.EXPLOSIVE_MG -> 0.088f
+      }
     fireCooldown -= dt
     if (fireCooldown <= 0f) {
-      fireTwinCannons()
+      fireActiveWeapon()
       fireCooldown = fireInterval
     }
 
@@ -277,8 +347,12 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     updateCentipedes(dt * overclock, allowCollisions = true)
     updateSpider(dt)
     updateFlea(dt)
+    updateBonusAlien(dt)
+    updateDroppedCrates(dt)
+    updateBurnDot(dt)
     resolveBoltCollisions()
     resolvePlayerCollisions()
+    updateVfx(dt)
     updateParticles(dt)
     updateCallouts(dt)
 
@@ -450,25 +524,536 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     }
   }
 
-  private fun fireTwinCannons() {
-    val leftX = playerX - 0.23f
-    val rightX = playerX + 0.23f
+  private fun fireActiveWeapon() {
     val muzzleY = playerY - 0.56f
-    bolts.add(PlasmaBolt(id = nextEntityId++, x = leftX, y = muzzleY, prevY = muzzleY, isLeftCannon = true))
-    bolts.add(PlasmaBolt(id = nextEntityId++, x = rightX, y = muzzleY, prevY = muzzleY, isLeftCannon = false))
+    when (activeWeapon) {
+      WeaponType.TWIN_PLASMA -> {
+        bolts.add(PlasmaBolt(id = nextEntityId++, x = playerX - 0.23f, y = muzzleY, prevY = muzzleY, isLeftCannon = true))
+        bolts.add(PlasmaBolt(id = nextEntityId++, x = playerX + 0.23f, y = muzzleY, prevY = muzzleY, isLeftCannon = false))
+      }
+      WeaponType.GREEN_LASER -> {
+        fireGreenLaser(playerX, muzzleY)
+      }
+      WeaponType.THUNDER_ARC -> {
+        fireThunderArc(playerX, muzzleY)
+      }
+      WeaponType.FLAME_THROWER -> {
+        fireFlameThrower(playerX, muzzleY)
+      }
+      WeaponType.EXPLOSIVE_MG -> {
+        val left = (nextEntityId % 2) == 0
+        val spreadVx = (rng.nextFloat() - 0.5f) * 3.8f
+        bolts.add(
+          PlasmaBolt(
+            id = nextEntityId++,
+            x = playerX + (if (left) -0.20f else 0.20f),
+            y = muzzleY - 0.08f,
+            prevY = muzzleY,
+            isLeftCannon = left,
+            vx = spreadVx,
+            speed = 33f,
+            explosive = true,
+            vfxSheet = VfxSheet.MG,
+          )
+        )
+        // Star muzzle flash frame 0 on ship nose
+        addVfx(VfxSheet.MG, playerX + (if (left) -0.18f else 0.18f), muzzleY - 0.18f, duration = 0.09f, startFrame = 0, endFrame = 0, sizeCells = 1.65f, additive = true)
+      }
+    }
     muzzleFlashTimer = 1.0f
     callbacks.onLaserFired()
   }
 
+  private fun fireGreenLaser(originX: Float, originY: Float) {
+    val halfWidth = 0.58f
+    var mushroomsHit = 0
+    var beamTopY = -0.35f
+
+    // Scan bottom-to-top so the laser pierces 1 mushroom and stops at the 2nd mushroom!
+    val colCandidates =
+      listOf(
+        originX.toInt().coerceIn(0, GameConfig.GRID_COLS - 1),
+        (originX - 0.35f).toInt().coerceIn(0, GameConfig.GRID_COLS - 1),
+        (originX + 0.35f).toInt().coerceIn(0, GameConfig.GRID_COLS - 1),
+      ).distinct()
+
+    val startRow = originY.toInt().coerceIn(0, GameConfig.GRID_ROWS - 1)
+    for (row in startRow downTo 0) {
+      var hitInRow: Mushroom? = null
+      for (col in colCandidates) {
+        val m = mushrooms[GridCell(col, row)]
+        if (m != null && abs((col + 0.5f) - originX) < halfWidth + 0.28f) {
+          hitInRow = m
+          break
+        }
+      }
+      if (hitInRow != null) {
+        mushroomsHit++
+        val mx = hitInRow.col + 0.5f
+        val my = hitInRow.row + 0.5f
+        damageMushroom(hitInRow, 1, ToxicGreen, VfxSheet.LASER, additiveVfx = false)
+        if (mushroomsHit == 1) {
+          // Pierced through 1st mushroom! Spawn green energy spark ring.
+          addVfx(VfxSheet.LASER, mx, my, duration = 0.26f, startFrame = 5, endFrame = 6, sizeCells = 1.9f, additive = false)
+        } else {
+          // Stopped at 2nd mushroom
+          beamTopY = my
+          addVfx(VfxSheet.LASER, mx, my, duration = 0.34f, startFrame = 5, endFrame = 7, sizeCells = 2.5f, additive = false)
+          break
+        }
+      }
+    }
+
+    // Activate any dropped crate inside the laser column
+    val crateIter = droppedCrates.iterator()
+    while (crateIter.hasNext()) {
+      val crate = crateIter.next()
+      if (crate.y <= originY && crate.y >= beamTopY && abs(crate.x - originX) < halfWidth + 0.35f) {
+        activateCrate(crate)
+        crateIter.remove()
+      }
+    }
+
+    // Hit Bonus Alien
+    bonusAlien?.let { alien ->
+      if (alien.y <= originY && alien.y >= beamTopY && abs(alien.x - originX) < halfWidth + 0.52f) {
+        damageBonusAlien(alien, 1, VfxSheet.LASER, additiveVfx = false)
+      }
+    }
+
+    // Hit Spider
+    spider?.let { sp ->
+      if (sp.y <= originY && sp.y >= beamTopY && abs(sp.x - originX) < halfWidth + 0.42f) {
+        damageSpider(sp, 1, VfxSheet.LASER, additiveVfx = false)
+      }
+    }
+
+    // Hit Flea
+    flea?.let { fl ->
+      if (fl.y <= originY && fl.y >= beamTopY && abs((fl.col + 0.5f) - originX) < halfWidth + 0.38f) {
+        damageFlea(fl, 1, VfxSheet.LASER, additiveVfx = false)
+      }
+    }
+
+    // Hit Centipede segments intersected by the twisting beam (collect IDs first for safe mutation)
+    val segIdsToHit = mutableListOf<Int>()
+    for (chain in chains) {
+      for (seg in chain.segments) {
+        val sx = seg.visualX + 0.5f
+        val sy = seg.visualY + 0.5f
+        if (sy <= originY && sy >= beamTopY && abs(sx - originX) < halfWidth + 0.32f) {
+          segIdsToHit.add(seg.id)
+        }
+      }
+    }
+    var hitCount = 0
+    for (segId in segIdsToHit) {
+      if (hitCount >= 3) break
+      if (destroyCentipedeById(segId, VfxSheet.LASER, additiveVfx = false, spawnMushroom = true)) {
+        hitCount++
+      }
+    }
+
+    if (beamTopY < 0f) {
+      addVfx(VfxSheet.LASER, originX, 0.25f, duration = 0.22f, startFrame = 5, endFrame = 6, sizeCells = 2.1f, additive = false)
+    }
+
+    activeBeam = ActiveBeamVisual(WeaponType.GREEN_LASER, originX, originY, originX, beamTopY.coerceAtLeast(0.15f), age = 0f, duration = 0.22f)
+  }
+
+  private fun fireThunderArc(originX: Float, originY: Float) {
+    val colHalfW = 0.68f
+    var primaryX = originX
+    var primaryY = 0.25f
+    var hitSomething = false
+    var primarySegId = -1
+
+    // Check dropped crates first
+    val crateIter = droppedCrates.iterator()
+    while (crateIter.hasNext()) {
+      val crate = crateIter.next()
+      if (crate.y <= originY && abs(crate.x - originX) < colHalfW + 0.25f) {
+        primaryX = crate.x
+        primaryY = crate.y
+        activateCrate(crate)
+        crateIter.remove()
+        hitSomething = true
+        break
+      }
+    }
+
+    // Check closest enemy or mushroom straight ahead (highest Y below originY)
+    if (!hitSomething) {
+      var bestY = -1f
+      var bestKind = 0 // 1=alien, 2=spider, 3=flea, 4=seg, 5=mush
+      var bestMush: Mushroom? = null
+
+      bonusAlien?.let { a ->
+        if (a.y <= originY && abs(a.x - originX) < colHalfW + 0.5f && a.y > bestY) {
+          bestY = a.y; primaryX = a.x; bestKind = 1
+        }
+      }
+      spider?.let { s ->
+        if (s.y <= originY && abs(s.x - originX) < colHalfW + 0.42f && s.y > bestY) {
+          bestY = s.y; primaryX = s.x; bestKind = 2
+        }
+      }
+      flea?.let { f ->
+        val fx = f.col + 0.5f
+        if (f.y <= originY && abs(fx - originX) < colHalfW + 0.35f && f.y > bestY) {
+          bestY = f.y; primaryX = fx; bestKind = 3
+        }
+      }
+      for (chain in chains) {
+        for (seg in chain.segments) {
+          val sx = seg.visualX + 0.5f
+          val sy = seg.visualY + 0.5f
+          if (sy <= originY && abs(sx - originX) < colHalfW + 0.28f && sy > bestY) {
+            bestY = sy; primaryX = sx; bestKind = 4; primarySegId = seg.id
+          }
+        }
+      }
+      for (m in mushrooms.values) {
+        val mx = m.col + 0.5f
+        val my = m.row + 0.5f
+        if (my <= originY && abs(mx - originX) < colHalfW + 0.15f && my > bestY) {
+          bestY = my; primaryX = mx; bestKind = 5; bestMush = m
+        }
+      }
+
+      if (bestKind != 0) {
+        hitSomething = true
+        primaryY = bestY
+        when (bestKind) {
+          1 -> bonusAlien?.let { damageBonusAlien(it, 1, VfxSheet.THUNDER, additiveVfx = true) }
+          2 -> spider?.let { damageSpider(it, 1, VfxSheet.THUNDER, additiveVfx = true) }
+          3 -> flea?.let { damageFlea(it, 1, VfxSheet.THUNDER, additiveVfx = true) }
+          4 -> destroyCentipedeById(primarySegId, VfxSheet.THUNDER, additiveVfx = true, spawnMushroom = true)
+          5 -> bestMush?.let { damageMushroom(it, 1, Color(0xFF9E8CFF), VfxSheet.THUNDER, additiveVfx = true) }
+        }
+      }
+    }
+
+    // Electric blast impact at primary strike point
+    addVfx(VfxSheet.THUNDER, primaryX, primaryY, duration = 0.36f, startFrame = 5, endFrame = 7, sizeCells = 2.8f, additive = true)
+    shockwaves.add(ShockwaveRing(primaryX, primaryY, 0.28f, 0.28f, 1.55f, Color(0xFF9E8CFF)))
+
+    // Chain-lightning arc to up to 3 nearby targets within 3.6 cells (fast distSq!)
+    if (hitSomething) {
+      val maxArcDistSq = 3.6f * 3.6f
+      var arcsLeft = 3
+      var anchorX = primaryX
+      var anchorY = primaryY
+      val arcSegIds = mutableListOf<Int>()
+
+      // First jump to nearby centipede segments
+      for (chain in chains) {
+        for (seg in chain.segments) {
+          if (arcsLeft <= 0) break
+          if (seg.id == primarySegId || arcSegIds.contains(seg.id)) continue
+          val sx = seg.visualX + 0.5f
+          val sy = seg.visualY + 0.5f
+          if (FastMath.distSq(sx - anchorX, sy - anchorY) <= maxArcDistSq) {
+            addChainArc(anchorX, anchorY, sx, sy)
+            addVfx(VfxSheet.THUNDER, sx, sy, duration = 0.30f, startFrame = 6, endFrame = 7, sizeCells = 2.1f, additive = true)
+            arcSegIds.add(seg.id)
+            anchorX = sx
+            anchorY = sy
+            arcsLeft--
+          }
+        }
+        if (arcsLeft <= 0) break
+      }
+      for (sid in arcSegIds) {
+        destroyCentipedeById(sid, VfxSheet.THUNDER, additiveVfx = true, spawnMushroom = false)
+      }
+
+      // Arc to nearby Bonus Alien / Spider / Flea
+      if (arcsLeft > 0) {
+        bonusAlien?.let { a ->
+          if (FastMath.distSq(a.x - anchorX, a.y - anchorY) <= maxArcDistSq) {
+            addChainArc(anchorX, anchorY, a.x, a.y)
+            damageBonusAlien(a, 1, VfxSheet.THUNDER, additiveVfx = true)
+            anchorX = a.x; anchorY = a.y; arcsLeft--
+          }
+        }
+      }
+      if (arcsLeft > 0) {
+        spider?.let { s ->
+          if (FastMath.distSq(s.x - anchorX, s.y - anchorY) <= maxArcDistSq) {
+            addChainArc(anchorX, anchorY, s.x, s.y)
+            damageSpider(s, 1, VfxSheet.THUNDER, additiveVfx = true)
+            anchorX = s.x; anchorY = s.y; arcsLeft--
+          }
+        }
+      }
+      if (arcsLeft > 0) {
+        flea?.let { f ->
+          val fx = f.col + 0.5f
+          if (FastMath.distSq(fx - anchorX, f.y - anchorY) <= maxArcDistSq) {
+            addChainArc(anchorX, anchorY, fx, f.y)
+            damageFlea(f, 1, VfxSheet.THUNDER, additiveVfx = true)
+            anchorX = fx; anchorY = f.y; arcsLeft--
+          }
+        }
+      }
+      // If arcs remain, zap nearby mushrooms!
+      if (arcsLeft > 0) {
+        val mushTargets =
+          mushrooms.values.filter { m ->
+            val dSq = FastMath.distSq((m.col + 0.5f) - anchorX, (m.row + 0.5f) - anchorY)
+            dSq in 0.2f..maxArcDistSq
+          }.take(arcsLeft)
+        for (m in mushTargets) {
+          val mx = m.col + 0.5f
+          val my = m.row + 0.5f
+          addChainArc(anchorX, anchorY, mx, my)
+          damageMushroom(m, 1, Color(0xFF9E8CFF), VfxSheet.THUNDER, additiveVfx = true)
+          anchorX = mx; anchorY = my
+        }
+      }
+    }
+
+    activeBeam = ActiveBeamVisual(WeaponType.THUNDER_ARC, originX, originY, primaryX, primaryY, age = 0f, duration = 0.26f)
+  }
+
+  private fun fireFlameThrower(originX: Float, originY: Float) {
+    val flameReach = 7.4f
+    val tipY = (originY - flameReach).coerceAtLeast(0.4f)
+
+    // Activate crates touched by the flame cone
+    val crateIter = droppedCrates.iterator()
+    while (crateIter.hasNext()) {
+      val crate = crateIter.next()
+      val dy = originY - crate.y
+      val coneHalfW = 0.55f + (dy / flameReach).coerceIn(0f, 1f) * 0.95f
+      if (dy in 0f..flameReach && abs(crate.x - originX) <= coneHalfW) {
+        activateCrate(crate)
+        crateIter.remove()
+      }
+    }
+
+    // Apply 5-second Burn DoT to targets in the cone
+    bonusAlien?.let { a ->
+      val dy = originY - a.y
+      val coneHalfW = 0.65f + (dy / flameReach).coerceIn(0f, 1f) * 1.0f
+      if (dy in 0f..flameReach && abs(a.x - originX) <= coneHalfW) {
+        a.burnTimer = GameConfig.BURN_DOT_DURATION_SEC
+        if (a.burnTick <= 0f) a.burnTick = 0.72f
+        if ((nextEntityId % 3) == 0) {
+          damageBonusAlien(a, 1, VfxSheet.FLAME, additiveVfx = false)
+        } else {
+          a.hitFlash = 0.5f
+          addVfx(VfxSheet.FLAME, a.x, a.y, duration = 0.26f, startFrame = 5, endFrame = 6, sizeCells = 1.9f, additive = false)
+        }
+      }
+    }
+
+    spider?.let { s ->
+      val dy = originY - s.y
+      val coneHalfW = 0.65f + (dy / flameReach).coerceIn(0f, 1f) * 1.0f
+      if (dy in 0f..flameReach && abs(s.x - originX) <= coneHalfW) {
+        s.burnTimer = GameConfig.BURN_DOT_DURATION_SEC
+        if (s.burnTick <= 0f) s.burnTick = 0.72f
+        damageSpider(s, 1, VfxSheet.FLAME, additiveVfx = false)
+      }
+    }
+
+    flea?.let { f ->
+      val fx = f.col + 0.5f
+      val dy = originY - f.y
+      val coneHalfW = 0.60f + (dy / flameReach).coerceIn(0f, 1f) * 0.95f
+      if (dy in 0f..flameReach && abs(fx - originX) <= coneHalfW) {
+        f.burnTimer = GameConfig.BURN_DOT_DURATION_SEC
+        if (f.burnTick <= 0f) f.burnTick = 0.72f
+        damageFlea(f, 1, VfxSheet.FLAME, additiveVfx = false)
+      }
+    }
+
+    val ignitedSegIds = mutableListOf<Int>()
+    for (chain in chains) {
+      for (seg in chain.segments) {
+        val sx = seg.visualX + 0.5f
+        val sy = seg.visualY + 0.5f
+        val dy = originY - sy
+        val coneHalfW = 0.62f + (dy / flameReach).coerceIn(0f, 1f) * 0.95f
+        if (dy in 0f..flameReach && abs(sx - originX) <= coneHalfW) {
+          val alreadyBurning = seg.burnTimer > 0f
+          seg.burnTimer = GameConfig.BURN_DOT_DURATION_SEC
+          if (seg.burnTick <= 0f) seg.burnTick = 0.58f
+          seg.hitFlash = 0.7f
+          if (alreadyBurning && rng.nextFloat() < 0.35f) {
+            ignitedSegIds.add(seg.id)
+          }
+        }
+      }
+    }
+    for (sid in ignitedSegIds) {
+      destroyCentipedeById(sid, VfxSheet.FLAME, additiveVfx = false, spawnMushroom = true)
+    }
+
+    // Ignite mushrooms in flame cone
+    val mushInCone =
+      mushrooms.values.filter { m ->
+        val mx = m.col + 0.5f
+        val my = m.row + 0.5f
+        val dy = originY - my
+        val coneHalfW = 0.55f + (dy / flameReach).coerceIn(0f, 1f) * 0.85f
+        dy in 0f..flameReach && abs(mx - originX) <= coneHalfW
+      }.take(4)
+    for (m in mushInCone) {
+      m.burnTimer = GameConfig.BURN_DOT_DURATION_SEC
+      if (m.burnTick <= 0f) m.burnTick = 0.95f
+      m.hitFlash = 0.45f
+      if (rng.nextFloat() < 0.25f) {
+        damageMushroom(m, 1, Color(0xFFFF7A26), VfxSheet.FLAME, additiveVfx = false)
+      }
+    }
+
+    activeBeam = ActiveBeamVisual(WeaponType.FLAME_THROWER, originX, originY, originX, tipY, age = 0f, duration = 0.16f)
+  }
+
+  private fun updateBurnDot(dt: Float) {
+    // 1. Burning Mushrooms
+    val burnMushToDamage = mutableListOf<Mushroom>()
+    for (m in mushrooms.values) {
+      if (m.burnTimer > 0f) {
+        m.burnTimer = (m.burnTimer - dt).coerceAtLeast(0f)
+        m.burnTick -= dt
+        if (rng.nextFloat() < dt * 7f) {
+          spawnEmber(m.col + 0.5f, m.row + 0.35f)
+        }
+        if (m.burnTick <= 0f) {
+          m.burnTick = 1.05f
+          burnMushToDamage.add(m)
+        }
+      }
+    }
+    for (m in burnMushToDamage) {
+      if (mushrooms.containsKey(GridCell(m.col, m.row))) {
+        damageMushroom(m, 1, Color(0xFFFF7A26), VfxSheet.FLAME, additiveVfx = false)
+      }
+    }
+
+    // 2. Burning Centipede Segments
+    val burnSegIds = mutableListOf<Int>()
+    for (chain in chains) {
+      for (seg in chain.segments) {
+        if (seg.burnTimer > 0f) {
+          seg.burnTimer = (seg.burnTimer - dt).coerceAtLeast(0f)
+          seg.burnTick -= dt
+          if (rng.nextFloat() < dt * 9f) {
+            spawnEmber(seg.visualX + 0.5f, seg.visualY + 0.5f)
+          }
+          if (seg.burnTick <= 0f) {
+            seg.burnTick = 0.72f
+            burnSegIds.add(seg.id)
+          }
+        }
+      }
+    }
+    for (sid in burnSegIds) {
+      destroyCentipedeById(sid, VfxSheet.FLAME, additiveVfx = false, spawnMushroom = true)
+    }
+
+    // 3. Burning Bonus Alien
+    bonusAlien?.let { a ->
+      if (a.burnTimer > 0f) {
+        a.burnTimer = (a.burnTimer - dt).coerceAtLeast(0f)
+        a.burnTick -= dt
+        if (rng.nextFloat() < dt * 10f) spawnEmber(a.x, a.y)
+        if (a.burnTick <= 0f) {
+          a.burnTick = 0.90f
+          damageBonusAlien(a, 1, VfxSheet.FLAME, additiveVfx = false)
+        }
+      }
+    }
+
+    // 4. Burning Spider
+    spider?.let { s ->
+      if (s.burnTimer > 0f) {
+        s.burnTimer = (s.burnTimer - dt).coerceAtLeast(0f)
+        s.burnTick -= dt
+        if (rng.nextFloat() < dt * 10f) spawnEmber(s.x, s.y)
+        if (s.burnTick <= 0f) {
+          s.burnTick = 0.85f
+          damageSpider(s, 1, VfxSheet.FLAME, additiveVfx = false)
+        }
+      }
+    }
+
+    // 5. Burning Flea
+    flea?.let { f ->
+      if (f.burnTimer > 0f) {
+        f.burnTimer = (f.burnTimer - dt).coerceAtLeast(0f)
+        f.burnTick -= dt
+        if (rng.nextFloat() < dt * 10f) spawnEmber(f.col + 0.5f, f.y)
+        if (f.burnTick <= 0f) {
+          f.burnTick = 0.85f
+          damageFlea(f, 1, VfxSheet.FLAME, additiveVfx = false)
+        }
+      }
+    }
+  }
+
+  private fun triggerExplosiveBlast(x: Float, y: Float) {
+    val radiusSq = 1.75f * 1.75f
+    addVfx(VfxSheet.MG, x, y, duration = 0.42f, startFrame = 6, endFrame = 7, sizeCells = 3.3f, additive = false)
+    shockwaves.add(ShockwaveRing(x, y, 0.34f, 0.34f, 1.95f, PlasmaAmber))
+    scorches.add(FloorScorch(x, y, life = 3.2f, maxLife = 3.2f, radius = 0.92f))
+    spawnBurst(x, y, PlasmaAmber, count = 14)
+    screenShake = (screenShake + 0.28f).coerceAtMost(0.95f)
+
+    // Damage all nearby centipede segments
+    val segIds = mutableListOf<Int>()
+    for (chain in chains) {
+      for (seg in chain.segments) {
+        if (FastMath.distSq((seg.visualX + 0.5f) - x, (seg.visualY + 0.5f) - y) <= radiusSq) {
+          segIds.add(seg.id)
+        }
+      }
+    }
+    for (sid in segIds) {
+      destroyCentipedeById(sid, VfxSheet.MG, additiveVfx = false, spawnMushroom = true)
+    }
+
+    // Damage nearby bonus alien, spider, flea
+    bonusAlien?.let { a ->
+      if (FastMath.distSq(a.x - x, a.y - y) <= radiusSq) {
+        damageBonusAlien(a, 1, VfxSheet.MG, additiveVfx = false)
+      }
+    }
+    spider?.let { s ->
+      if (FastMath.distSq(s.x - x, s.y - y) <= radiusSq) {
+        damageSpider(s, 1, VfxSheet.MG, additiveVfx = false)
+      }
+    }
+    flea?.let { f ->
+      if (FastMath.distSq((f.col + 0.5f) - x, f.y - y) <= radiusSq) {
+        damageFlea(f, 1, VfxSheet.MG, additiveVfx = false)
+      }
+    }
+
+    // Damage nearby mushrooms
+    val mushTargets =
+      mushrooms.values.filter { m ->
+        FastMath.distSq((m.col + 0.5f) - x, (m.row + 0.5f) - y) <= radiusSq
+      }
+    for (m in mushTargets) {
+      damageMushroom(m, 1, PlasmaAmber, null, additiveVfx = false)
+    }
+  }
+
   private fun updateBolts(dt: Float) {
-    val boltSpeed = 29f
     val iter = bolts.iterator()
     while (iter.hasNext()) {
       val b = iter.next()
-      val updatedY = b.y - boltSpeed * dt
-      if (updatedY < -0.6f) {
+      val updatedY = b.y - b.speed * dt
+      val updatedX = b.x + b.vx * dt
+      if (updatedY < -0.6f || updatedX < -0.5f || updatedX > GameConfig.GRID_COLS + 0.5f) {
         iter.remove()
       } else {
+        b.x = updatedX
         b.y = updatedY
       }
     }
@@ -661,61 +1246,183 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     }
   }
 
+  private fun updateBonusAlien(dt: Float) {
+    val active = bonusAlien
+    if (active == null) {
+      alienSpawnTimer -= dt
+      if (alienSpawnTimer <= 0f) {
+        val baseY = 3.4f + rng.nextFloat() * 7.8f
+        val speedX = (2.8f + wave * 0.22f).coerceAtMost(4.8f)
+        bonusAlien =
+          BonusAlien(
+            x = -1.1f,
+            y = baseY,
+            baseY = baseY,
+            vx = speedX,
+            hp = if (wave >= 4) 4 else 3,
+          )
+        alienSpawnTimer = 15f + rng.nextFloat() * 9f
+      }
+      return
+    }
+
+    if (active.hitFlash > 0f) active.hitFlash = (active.hitFlash - dt * 7f).coerceAtLeast(0f)
+    active.bobPhase += dt * 3.8f
+    active.x += active.vx * dt
+    active.y = active.baseY + FastMath.sin(active.bobPhase) * 0.65f
+
+    if (active.x > GameConfig.GRID_COLS + 1.3f) {
+      bonusAlien = null
+    }
+  }
+
+  private fun updateDroppedCrates(dt: Float) {
+    val iter = droppedCrates.iterator()
+    while (iter.hasNext()) {
+      val crate = iter.next()
+      crate.life -= dt
+      crate.bobPhase += dt * 4.2f
+      if (crate.hitFlash > 0f) crate.hitFlash = (crate.hitFlash - dt * 6f).coerceAtLeast(0f)
+      if (crate.life <= 0f) {
+        iter.remove()
+      }
+    }
+  }
+
+  private fun maybeSpawnCrateDrop(x: Float, y: Float) {
+    if (droppedCrates.size >= 2) return
+    if (rng.nextFloat() > 0.22f) return
+    val clampedX = x.coerceIn(1.0f, GameConfig.GRID_COLS - 1.0f)
+    val clampedY = y.coerceIn(2.0f, GameConfig.PLAYER_ZONE_START_ROW - 1.0f)
+    val roll = rng.nextFloat()
+    val type =
+      if (shieldPercent < 100) {
+        when {
+          roll < 0.28f -> CrateType.BONUS_2X
+          roll < 0.62f -> CrateType.HEALTH
+          else -> CrateType.WEAPON
+        }
+      } else {
+        when {
+          roll < 0.36f -> CrateType.BONUS_2X
+          roll < 0.56f -> CrateType.HEALTH
+          else -> CrateType.WEAPON
+        }
+      }
+    droppedCrates.add(
+      DroppedCrate(
+        id = nextEntityId++,
+        type = type,
+        x = clampedX,
+        y = clampedY,
+        bobPhase = rng.nextFloat() * 6.28f,
+        hitFlash = 0.8f,
+      )
+    )
+  }
+
+  private fun activateCrate(crate: DroppedCrate) {
+    when (crate.type) {
+      CrateType.BONUS_2X -> {
+        doubleScoreTimer = 5.0f
+        spawnBurst(crate.x, crate.y, PlasmaAmber, count = 20)
+        shockwaves.add(ShockwaveRing(crate.x, crate.y, 0.45f, 0.45f, 2.2f, PlasmaAmber))
+        addCallout("2X SCORE! 5S", crate.x, crate.y - 0.65f, 1.35f, PlasmaAmber)
+        callbacks.onWaveClear()
+      }
+      CrateType.HEALTH -> {
+        if (shieldPercent < 100) {
+          val before = shieldPercent
+          shieldPercent = (shieldPercent + 35).coerceAtMost(100)
+          val gained = shieldPercent - before
+          spawnBurst(crate.x, crate.y, ToxicGreen, count = 20)
+          shockwaves.add(ShockwaveRing(crate.x, crate.y, 0.42f, 0.42f, 2.0f, ToxicGreen))
+          addCallout("+$gained% HULL", crate.x, crate.y - 0.65f, 1.25f, ToxicGreen)
+        } else {
+          val awarded = addScore(250)
+          spawnBurst(crate.x, crate.y, ToxicGreen, count = 18)
+          shockwaves.add(ShockwaveRing(crate.x, crate.y, 0.42f, 0.42f, 1.9f, ToxicGreen))
+          addCallout("FULL +$awarded", crate.x, crate.y - 0.65f, 1.2f, ToxicGreen)
+        }
+        callbacks.onWaveClear()
+      }
+      CrateType.WEAPON -> {
+        val baseOptions = WeaponType.entries.filter { it != WeaponType.TWIN_PLASMA }
+        val options = baseOptions.filter { it != lastCrateWeapon }.ifEmpty { baseOptions }
+        val chosen = options[rng.nextInt(options.size)]
+        lastCrateWeapon = chosen
+        activeWeapon = chosen
+        weaponTimer = GameConfig.WEAPON_CRATE_DURATION_SEC
+        weaponPhaseSec = 0f
+        activeBeam = null
+        spawnBurst(crate.x, crate.y, chosen.accentColor, count = 22)
+        shockwaves.add(ShockwaveRing(crate.x, crate.y, 0.45f, 0.45f, 2.2f, chosen.accentColor))
+        addCallout("${chosen.displayName}! 5S", crate.x, crate.y - 0.65f, 1.35f, chosen.accentColor)
+        callbacks.onWaveClear()
+      }
+    }
+    screenShake = (screenShake + 0.25f).coerceAtMost(0.9f)
+  }
+
   private fun resolveBoltCollisions() {
     val boltIter = bolts.iterator()
     while (boltIter.hasNext()) {
       val bolt = boltIter.next()
       var consumed = false
+      var triggerBlast = false
 
-      // 1. Check Cyber-Spider
-      val sp = spider
-      if (sp != null && hypot((bolt.x - sp.x).toDouble(), (bolt.y - sp.y).toDouble()) < 0.65) {
-        consumed = true
-        sp.hp -= 1
-        sp.hitFlash = 1f
-        spawnBurst(bolt.x, bolt.y, NeonCyan, count = 8)
-        if (sp.hp <= 0) {
-          val dist = abs(sp.y - playerY)
-          val pts = if (dist < 2.2f) 900 else if (dist < 4.2f) 600 else 300
-          addScore(pts)
-          spawnBurst(sp.x, sp.y, NeonMagenta, count = 22)
-          spawnBurst(sp.x, sp.y, PlasmaAmber, count = 12)
-          addCallout("+$pts", sp.x, sp.y - 0.65f, 0.95f, PlasmaAmber)
-          screenShake = (screenShake + 0.4f).coerceAtMost(0.9f)
-          spider = null
-          callbacks.onExplosion()
-        } else {
-          callbacks.onMushroomHit()
+      // 0. Check shootable dropped crates (2X Bonus / Health Pack / Weapon Crate)
+      val crateIter = droppedCrates.iterator()
+      while (crateIter.hasNext()) {
+        val crate = crateIter.next()
+        if (FastMath.distSq(bolt.x - crate.x, bolt.y - crate.y) < 0.72f * 0.72f) {
+          activateCrate(crate)
+          crateIter.remove()
+          consumed = true
+          break
         }
       }
 
-      // 2. Check Cyber-Flea
+      // 1. Check Bonus Brain Alien (flies left to right for bonus score)
+      if (!consumed) {
+        val alien = bonusAlien
+        if (alien != null && FastMath.distSq(bolt.x - alien.x, bolt.y - alien.y) < 0.85f * 0.85f) {
+          consumed = true
+          triggerBlast = bolt.explosive
+          damageBonusAlien(alien, 1, bolt.vfxSheet, additiveVfx = false)
+        }
+      }
+
+      // 2. Check Cyber-Spider
+      if (!consumed) {
+        val sp = spider
+        if (sp != null && FastMath.distSq(bolt.x - sp.x, bolt.y - sp.y) < 0.65f * 0.65f) {
+          consumed = true
+          triggerBlast = bolt.explosive
+          damageSpider(sp, 1, bolt.vfxSheet, additiveVfx = false)
+        }
+      }
+
+      // 3. Check Cyber-Flea
       if (!consumed) {
         val fl = flea
-        if (fl != null && hypot((bolt.x - (fl.col + 0.5f)).toDouble(), (bolt.y - fl.y).toDouble()) < 0.55) {
+        if (fl != null && FastMath.distSq(bolt.x - (fl.col + 0.5f), bolt.y - fl.y) < 0.55f * 0.55f) {
           consumed = true
-          fl.hp -= 1
-          fl.hitFlash = 1f
-          spawnBurst(bolt.x, bolt.y, PlasmaAmber, count = 8)
-          if (fl.hp <= 0) {
-            addScore(200)
-            spawnBurst(fl.col + 0.5f, fl.y, PlasmaAmber, count = 18)
-            addCallout("+200", fl.col + 0.5f, fl.y - 0.6f, 0.9f, PlasmaAmber)
-            screenShake = (screenShake + 0.3f).coerceAtMost(0.9f)
-            flea = null
-            callbacks.onExplosion()
-          } else {
-            callbacks.onMushroomHit()
-          }
+          triggerBlast = bolt.explosive
+          damageFlea(fl, 1, bolt.vfxSheet, additiveVfx = false)
         }
       }
 
-      // 3. Check Cyber-Centipede segments
+      // 4. Check Cyber-Centipede segments
       if (!consumed) {
-        consumed = tryHitCentipede(bolt)
+        val hit = tryHitCentipede(bolt)
+        if (hit) {
+          consumed = true
+          triggerBlast = bolt.explosive
+        }
       }
 
-      // 4. Check Cyber-Mushrooms
+      // 5. Check Cyber-Mushrooms
       if (!consumed) {
         val col = bolt.x.toInt().coerceIn(0, GameConfig.GRID_COLS - 1)
         val row = bolt.y.toInt().coerceIn(0, GameConfig.GRID_ROWS - 1)
@@ -723,27 +1430,106 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
         val mush = mushrooms[cell]
         if (mush != null && bolt.y in row.toFloat()..(row + 0.95f)) {
           consumed = true
-          mush.hp -= 1
-          mush.hitFlash = 1f
-          val mushColor = variantColor(mush.variant)
-          spawnBurst(col + 0.5f, row + 0.5f, mushColor, count = 7)
-          if (mush.hp <= 0) {
-            mushrooms.remove(cell)
-            addScore(15)
-            spawnBurst(col + 0.5f, row + 0.5f, mushColor, count = 15)
-            addCallout("+15", col + 0.5f, row - 0.15f, 0.72f, mushColor)
-            callbacks.onExplosion()
-          } else {
-            addScore(5)
-            addCallout("+5", col + 0.5f, row - 0.1f, 0.55f, mushColor)
-            callbacks.onMushroomHit()
-          }
+          triggerBlast = bolt.explosive
+          damageMushroom(mush, 1, variantColor(mush.variant), bolt.vfxSheet, additiveVfx = false)
         }
       }
 
+      if (triggerBlast) {
+        triggerExplosiveBlast(bolt.x, bolt.y)
+      }
       if (consumed) {
         boltIter.remove()
       }
+    }
+  }
+
+  private fun damageBonusAlien(alien: BonusAlien, dmg: Int, vfx: VfxSheet?, additiveVfx: Boolean) {
+    if (bonusAlien !== alien) return
+    alien.hp -= dmg
+    alien.hitFlash = 1f
+    spawnBurst(alien.x, alien.y, ToxicGreen, count = 10)
+    if (alien.hp <= 0) {
+      val awarded = addScore(1000)
+      spawnBurst(alien.x, alien.y, ToxicGreen, count = 24)
+      spawnBurst(alien.x, alien.y, PlasmaAmber, count = 12)
+      shockwaves.add(ShockwaveRing(alien.x, alien.y, 0.48f, 0.48f, 2.5f, ToxicGreen))
+      if (vfx != null) {
+        addVfx(vfx, alien.x, alien.y, duration = 0.46f, startFrame = 6, endFrame = 7, sizeCells = 3.6f, additive = additiveVfx)
+      }
+      addCallout("ALIEN +$awarded!", alien.x, alien.y - 0.7f, 1.35f, ToxicGreen)
+      screenShake = (screenShake + 0.55f).coerceAtMost(0.95f)
+      bonusAlien = null
+      callbacks.onExplosion()
+    } else {
+      callbacks.onMushroomHit()
+    }
+  }
+
+  private fun damageSpider(sp: CyberSpider, dmg: Int, vfx: VfxSheet?, additiveVfx: Boolean) {
+    if (spider !== sp) return
+    sp.hp -= dmg
+    sp.hitFlash = 1f
+    spawnBurst(sp.x, sp.y, NeonCyan, count = 8)
+    if (sp.hp <= 0) {
+      val dist = abs(sp.y - playerY)
+      val basePts = if (dist < 2.2f) 900 else if (dist < 4.2f) 600 else 300
+      val pts = addScore(basePts)
+      spawnBurst(sp.x, sp.y, NeonMagenta, count = 20)
+      spawnBurst(sp.x, sp.y, PlasmaAmber, count = 10)
+      if (vfx != null) {
+        addVfx(vfx, sp.x, sp.y, duration = 0.42f, startFrame = 6, endFrame = 7, sizeCells = 3.1f, additive = additiveVfx)
+      }
+      addCallout("+$pts", sp.x, sp.y - 0.65f, 0.95f, PlasmaAmber)
+      screenShake = (screenShake + 0.4f).coerceAtMost(0.9f)
+      spider = null
+      callbacks.onExplosion()
+    } else {
+      callbacks.onMushroomHit()
+    }
+  }
+
+  private fun damageFlea(fl: CyberFlea, dmg: Int, vfx: VfxSheet?, additiveVfx: Boolean) {
+    if (flea !== fl) return
+    fl.hp -= dmg
+    fl.hitFlash = 1f
+    spawnBurst(fl.col + 0.5f, fl.y, PlasmaAmber, count = 8)
+    if (fl.hp <= 0) {
+      val pts = addScore(200)
+      spawnBurst(fl.col + 0.5f, fl.y, PlasmaAmber, count = 16)
+      if (vfx != null) {
+        addVfx(vfx, fl.col + 0.5f, fl.y, duration = 0.38f, startFrame = 6, endFrame = 7, sizeCells = 2.6f, additive = additiveVfx)
+      }
+      addCallout("+$pts", fl.col + 0.5f, fl.y - 0.6f, 0.9f, PlasmaAmber)
+      screenShake = (screenShake + 0.3f).coerceAtMost(0.9f)
+      flea = null
+      callbacks.onExplosion()
+    } else {
+      callbacks.onMushroomHit()
+    }
+  }
+
+  private fun damageMushroom(mush: Mushroom, dmg: Int, burstColor: Color, vfx: VfxSheet?, additiveVfx: Boolean) {
+    val cell = GridCell(mush.col, mush.row)
+    if (mushrooms[cell] !== mush) return
+    mush.hp -= dmg
+    mush.hitFlash = 1f
+    val mx = mush.col + 0.5f
+    val my = mush.row + 0.5f
+    spawnBurst(mx, my, burstColor, count = 6)
+    if (mush.hp <= 0) {
+      mushrooms.remove(cell)
+      val pts = addScore(15)
+      spawnBurst(mx, my, burstColor, count = 14)
+      if (vfx != null) {
+        addVfx(vfx, mx, my, duration = 0.34f, startFrame = 6, endFrame = 7, sizeCells = 2.3f, additive = additiveVfx)
+      }
+      addCallout("+$pts", mx, mush.row - 0.15f, 0.72f, burstColor)
+      callbacks.onExplosion()
+    } else {
+      val pts = addScore(5)
+      addCallout("+$pts", mx, mush.row - 0.1f, 0.55f, burstColor)
+      callbacks.onMushroomHit()
     }
   }
 
@@ -755,88 +1541,120 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
         val seg = segs[segIdx]
         val cx = seg.visualX + 0.5f
         val cy = seg.visualY + 0.5f
-        if (hypot((bolt.x - cx).toDouble(), (bolt.y - cy).toDouble()) < 0.54) {
-          // Segment destroyed!
-          val pts = if (seg.isHead) 100 else 25
-          addScore(pts)
-          spawnBurst(cx, cy, if (seg.isHead) NeonMagenta else NeonPurple, count = 22)
-          spawnBurst(cx, cy, PlasmaAmber, count = 12)
-          shockwaves.add(
-            ShockwaveRing(
-              x = cx,
-              y = cy,
-              life = 0.32f,
-              maxLife = 0.32f,
-              maxRadius = if (seg.isHead) 1.8f else 1.35f,
-              color = if (seg.isHead) NeonMagenta else PlasmaAmber,
-            )
-          )
-          scorches.add(FloorScorch(cx, cy, life = 3.5f, maxLife = 3.5f, radius = 0.7f))
-          screenShake = (screenShake + if (seg.isHead) 0.42f else 0.25f).coerceAtMost(0.95f)
-
-          // Spawn a new mushroom at this grid cell if valid and clear of player ship
-          val mCol = seg.col.coerceIn(0, GameConfig.GRID_COLS - 1)
-          val mRow = seg.row.coerceIn(1, GameConfig.GRID_ROWS - 1)
-          val cell = GridCell(mCol, mRow)
-          val overlapsShip = abs((mCol + 0.5f) - playerX) < 0.9f && abs((mRow + 0.5f) - playerY) < 0.9f
-          if (!mushrooms.containsKey(cell) && !overlapsShip) {
-            val variants = MushroomVariant.entries
-            mushrooms[cell] =
-              Mushroom(
-                col = mCol,
-                row = mRow,
-                variant = variants[rng.nextInt(variants.size)],
-                hp = 4,
-                hitFlash = 0.8f,
-              )
-          }
-
-          // Split chain into front and trailing independent chains
-          val front = segs.subList(0, segIdx).toMutableList()
-          val back = segs.subList(segIdx + 1, segs.size).toMutableList()
-
-          chains.removeAt(chainIdx)
-          if (front.isNotEmpty()) {
-            front[0].isHead = true
-            chains.add(
-              CentipedeChain(
-                id = chain.id,
-                segments = front,
-                speedCellsPerSec = chain.speedCellsPerSec,
-                stepProgress = chain.stepProgress,
-              )
-            )
-          }
-          if (back.isNotEmpty()) {
-            // Trailing segment becomes a brand-new red-eyed head & splits!
-            val newHead = back[0]
-            newHead.isHead = true
-            newHead.dirX = -newHead.dirX
-            newHead.hitFlash = 1f
-            chains.add(
-              CentipedeChain(
-                id = nextEntityId++,
-                segments = back,
-                speedCellsPerSec = (chain.speedCellsPerSec * 1.04f).coerceAtMost(14.5f),
-                stepProgress = 0.1f,
-              )
-            )
-            if (front.isNotEmpty()) {
-              addCallout("+$pts SPLIT!", cx, cy - 0.65f, 1.0f, NeonCyan)
-              callbacks.onCentipedeSplit()
-            } else {
-              addCallout("+$pts", cx, cy - 0.65f, 0.95f, if (seg.isHead) NeonMagenta else PlasmaAmber)
-              callbacks.onExplosion()
-            }
-          } else {
-            addCallout("+$pts", cx, cy - 0.65f, 0.95f, if (seg.isHead) NeonMagenta else PlasmaAmber)
-            if (seg.isHead) callbacks.onCentipedeSplit() else callbacks.onExplosion()
-          }
+        if (FastMath.distSq(bolt.x - cx, bolt.y - cy) < 0.54f * 0.54f) {
+          destroyCentipedeSegmentAt(chainIdx, segIdx, bolt.vfxSheet, additiveVfx = false, spawnMushroom = true)
           return true
         }
       }
     }
     return false
+  }
+
+  private fun destroyCentipedeById(segId: Int, vfx: VfxSheet?, additiveVfx: Boolean, spawnMushroom: Boolean): Boolean {
+    for (chainIdx in chains.indices) {
+      val segs = chains[chainIdx].segments
+      for (segIdx in segs.indices) {
+        if (segs[segIdx].id == segId) {
+          destroyCentipedeSegmentAt(chainIdx, segIdx, vfx, additiveVfx, spawnMushroom)
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private fun destroyCentipedeSegmentAt(
+    chainIdx: Int,
+    segIdx: Int,
+    vfx: VfxSheet?,
+    additiveVfx: Boolean,
+    spawnMushroom: Boolean,
+  ) {
+    val chain = chains[chainIdx]
+    val segs = chain.segments
+    val seg = segs[segIdx]
+    val cx = seg.visualX + 0.5f
+    val cy = seg.visualY + 0.5f
+
+    val pts = addScore(if (seg.isHead) 100 else 25)
+    spawnBurst(cx, cy, if (seg.isHead) NeonMagenta else NeonPurple, count = 18)
+    spawnBurst(cx, cy, PlasmaAmber, count = 10)
+    shockwaves.add(
+      ShockwaveRing(
+        x = cx,
+        y = cy,
+        life = 0.32f,
+        maxLife = 0.32f,
+        maxRadius = if (seg.isHead) 1.8f else 1.35f,
+        color = if (seg.isHead) NeonMagenta else PlasmaAmber,
+      )
+    )
+    if (vfx != null) {
+      addVfx(vfx, cx, cy, duration = 0.38f, startFrame = 6, endFrame = 7, sizeCells = if (seg.isHead) 3.0f else 2.4f, additive = additiveVfx)
+    }
+    scorches.add(FloorScorch(cx, cy, life = 3.5f, maxLife = 3.5f, radius = 0.7f))
+    screenShake = (screenShake + if (seg.isHead) 0.42f else 0.25f).coerceAtMost(0.95f)
+
+    // Randomly drop a bonus/health/weapon crate among the mushrooms when shooting the centipede
+    maybeSpawnCrateDrop(cx, cy)
+
+    if (spawnMushroom) {
+      val mCol = seg.col.coerceIn(0, GameConfig.GRID_COLS - 1)
+      val mRow = seg.row.coerceIn(1, GameConfig.GRID_ROWS - 1)
+      val cell = GridCell(mCol, mRow)
+      val overlapsShip = abs((mCol + 0.5f) - playerX) < 0.9f && abs((mRow + 0.5f) - playerY) < 0.9f
+      if (!mushrooms.containsKey(cell) && !overlapsShip) {
+        val variants = MushroomVariant.entries
+        mushrooms[cell] =
+          Mushroom(
+            col = mCol,
+            row = mRow,
+            variant = variants[rng.nextInt(variants.size)],
+            hp = 4,
+            hitFlash = 0.8f,
+          )
+      }
+    }
+
+    val front = segs.subList(0, segIdx).toMutableList()
+    val back = segs.subList(segIdx + 1, segs.size).toMutableList()
+
+    chains.removeAt(chainIdx)
+    if (front.isNotEmpty()) {
+      front[0].isHead = true
+      chains.add(
+        CentipedeChain(
+          id = chain.id,
+          segments = front,
+          speedCellsPerSec = chain.speedCellsPerSec,
+          stepProgress = chain.stepProgress,
+        )
+      )
+    }
+    if (back.isNotEmpty()) {
+      val newHead = back[0]
+      newHead.isHead = true
+      newHead.dirX = -newHead.dirX
+      newHead.hitFlash = 1f
+      chains.add(
+        CentipedeChain(
+          id = nextEntityId++,
+          segments = back,
+          speedCellsPerSec = (chain.speedCellsPerSec * 1.04f).coerceAtMost(14.5f),
+          stepProgress = 0.1f,
+        )
+      )
+      if (front.isNotEmpty()) {
+        addCallout("+$pts SPLIT!", cx, cy - 0.65f, 1.0f, NeonCyan)
+        callbacks.onCentipedeSplit()
+      } else {
+        addCallout("+$pts", cx, cy - 0.65f, 0.95f, if (seg.isHead) NeonMagenta else PlasmaAmber)
+        callbacks.onExplosion()
+      }
+    } else {
+      addCallout("+$pts", cx, cy - 0.65f, 0.95f, if (seg.isHead) NeonMagenta else PlasmaAmber)
+      if (seg.isHead) callbacks.onCentipedeSplit() else callbacks.onExplosion()
+    }
   }
 
   private fun resolvePlayerCollisions() {
@@ -847,7 +1665,7 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
       for (seg in chain.segments) {
         val sx = seg.visualX + 0.5f
         val sy = seg.visualY + 0.5f
-        if (hypot((sx - playerX).toDouble(), (sy - playerY).toDouble()) < 0.72) {
+        if (FastMath.distSq(sx - playerX, sy - playerY) < 0.72f * 0.72f) {
           collided = true
           break
         }
@@ -857,7 +1675,7 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
 
     if (!collided) {
       val sp = spider
-      if (sp != null && hypot((sp.x - playerX).toDouble(), (sp.y - playerY).toDouble()) < 0.76) {
+      if (sp != null && FastMath.distSq(sp.x - playerX, sp.y - playerY) < 0.76f * 0.76f) {
         collided = true
         spawnBurst(sp.x, sp.y, NeonMagenta, count = 18)
         spider = null
@@ -866,7 +1684,7 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
 
     if (!collided) {
       val fl = flea
-      if (fl != null && hypot(((fl.col + 0.5f) - playerX).toDouble(), (fl.y - playerY).toDouble()) < 0.68) {
+      if (fl != null && FastMath.distSq((fl.col + 0.5f) - playerX, fl.y - playerY) < 0.68f * 0.68f) {
         collided = true
         spawnBurst(fl.col + 0.5f, fl.y, PlasmaAmber, count = 14)
         flea = null
@@ -923,8 +1741,9 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     callouts.add(FloatingCallout("SHIP DEPLOYED", playerX, playerY - 0.9f, 1.1f, 1.1f, ToxicGreen))
   }
 
-  private fun addScore(points: Int) {
-    score += points
+  private fun addScore(basePoints: Int): Int {
+    val awarded = if (doubleScoreTimer > 0f) basePoints * 2 else basePoints
+    score += awarded
     if (score > highScore) {
       highScore = score
       isNewHighScore = true
@@ -935,6 +1754,82 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
         lives += 1
         callouts.add(FloatingCallout("+1 LIFE", playerX, playerY - 1.1f, 1.2f, 1.2f, ToxicGreen))
       }
+    }
+    return awarded
+  }
+
+  private fun addVfx(
+    sheet: VfxSheet,
+    x: Float,
+    y: Float,
+    duration: Float,
+    startFrame: Int,
+    endFrame: Int,
+    sizeCells: Float,
+    additive: Boolean,
+  ) {
+    if (vfxEffects.size >= 28) {
+      vfxEffects.removeAt(0)
+    }
+    vfxEffects.add(
+      SpriteVfxEffect(
+        sheet = sheet,
+        x = x,
+        y = y,
+        age = 0f,
+        duration = duration,
+        startFrame = startFrame,
+        endFrame = endFrame,
+        sizeCells = sizeCells,
+        additive = additive,
+      )
+    )
+  }
+
+  private fun addChainArc(x1: Float, y1: Float, x2: Float, y2: Float) {
+    if (chainArcs.size >= 18) {
+      chainArcs.removeAt(0)
+    }
+    chainArcs.add(ChainArcBeam(x1, y1, x2, y2, life = 0.24f, maxLife = 0.24f, seed = nextEntityId++))
+  }
+
+  private fun spawnEmber(x: Float, y: Float) {
+    if (particles.size >= 220) return
+    particles.add(
+      Particle(
+        x = x + (rng.nextFloat() - 0.5f) * 0.45f,
+        y = y + (rng.nextFloat() - 0.5f) * 0.35f,
+        vx = (rng.nextFloat() - 0.5f) * 1.4f,
+        vy = -1.6f - rng.nextFloat() * 2.2f,
+        life = 0.32f + rng.nextFloat() * 0.28f,
+        maxLife = 0.6f,
+        size = 0.09f + rng.nextFloat() * 0.09f,
+        color = if (rng.nextBoolean()) Color(0xFFFF7A26) else PlasmaAmber,
+        isSpark = true,
+      )
+    )
+  }
+
+  private fun updateVfx(dt: Float) {
+    activeBeam?.let { beam ->
+      beam.age += dt
+      if (beam.age >= beam.duration) {
+        activeBeam = null
+      }
+    }
+
+    val vfxIter = vfxEffects.iterator()
+    while (vfxIter.hasNext()) {
+      val fx = vfxIter.next()
+      fx.age += dt
+      if (fx.age >= fx.duration) vfxIter.remove()
+    }
+
+    val arcIter = chainArcs.iterator()
+    while (arcIter.hasNext()) {
+      val arc = arcIter.next()
+      arc.life -= dt
+      if (arc.life <= 0f) arcIter.remove()
     }
   }
 
@@ -948,8 +1843,8 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
         Particle(
           x = x,
           y = y,
-          vx = cos(angle) * speed,
-          vy = sin(angle) * speed,
+          vx = FastMath.cos(angle) * speed,
+          vy = FastMath.sin(angle) * speed,
           life = life,
           maxLife = life,
           size = if (shrapnel) 0.11f + rng.nextFloat() * 0.12f else 0.08f + rng.nextFloat() * 0.14f,
@@ -1041,10 +1936,14 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
     val biome = currentBiome()
     val sector = "${biome.displayName} ${wave.toString().padStart(2, '0')}"
     val tier =
-      when {
-        wave >= 4 -> "[MAX]"
-        wave >= 2 -> "[MK-II]"
-        else -> "[MK-I]"
+      if (activeWeapon != WeaponType.TWIN_PLASMA && weaponTimer > 0f) {
+        activeWeapon.hudBadge
+      } else {
+        when {
+          wave >= 4 -> "[MAX]"
+          wave >= 2 -> "[MK-II]"
+          else -> "[MK-I]"
+        }
       }
     return HudSnapshot(
       phase = phase,
@@ -1055,8 +1954,10 @@ class CyberpedeEngine(private val callbacks: EngineCallbacks) {
       biome = biome,
       lives = lives,
       shieldPercent = shieldPercent,
-      weaponLabel = "PLASMA TWIN-CANNONS",
+      weaponLabel = activeWeapon.displayName,
       weaponTier = tier,
+      doubleScoreTimeLeft = doubleScoreTimer,
+      weaponTimeLeft = weaponTimer,
       soundEnabled = soundEnabled,
       isNewHighScore = isNewHighScore,
     )

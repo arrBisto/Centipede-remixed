@@ -23,6 +23,7 @@ data class PersistentStats(
   val musicEnabled: Boolean = true,
   val musicVolume: Float = 0.7f,
   val shuffleMusic: Boolean = false,
+  val hapticsEnabled: Boolean = true,
   val musicFolderUri: String? = null,
   val customFileUris: List<String> = emptyList(),
 )
@@ -37,6 +38,7 @@ class ScoreRepository(private val context: Context) {
     val MUSIC_ENABLED = booleanPreferencesKey("music_enabled")
     val MUSIC_VOLUME = floatPreferencesKey("music_volume")
     val SHUFFLE_MUSIC = booleanPreferencesKey("shuffle_music")
+    val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
     val MUSIC_FOLDER_URI = stringPreferencesKey("music_folder_uri")
     val CUSTOM_FILE_URIS = stringPreferencesKey("custom_file_uris")
   }
@@ -53,6 +55,7 @@ class ScoreRepository(private val context: Context) {
         musicEnabled = prefs[Keys.MUSIC_ENABLED] ?: true,
         musicVolume = prefs[Keys.MUSIC_VOLUME] ?: 0.7f,
         shuffleMusic = prefs[Keys.SHUFFLE_MUSIC] ?: false,
+        hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
         musicFolderUri = prefs[Keys.MUSIC_FOLDER_URI],
         customFileUris = fileList,
       )
@@ -89,6 +92,10 @@ class ScoreRepository(private val context: Context) {
 
   suspend fun setShuffleMusic(shuffle: Boolean) {
     context.cyberpedeDataStore.edit { prefs -> prefs[Keys.SHUFFLE_MUSIC] = shuffle }
+  }
+
+  suspend fun setHapticsEnabled(enabled: Boolean) {
+    context.cyberpedeDataStore.edit { prefs -> prefs[Keys.HAPTICS_ENABLED] = enabled }
   }
 
   suspend fun setMusicFolderUri(uri: String?) {

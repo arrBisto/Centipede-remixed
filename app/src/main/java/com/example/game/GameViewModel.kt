@@ -9,7 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.CustomMusicScanner
 import com.example.audio.CyberAudioEngine
-import com.example.audio.MusicTrack
+import com.example.audio.CyberHaptics
 import com.example.data.ScoreRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +23,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   private val appContext = application.applicationContext
   private val scoreRepository = ScoreRepository(appContext)
   private val audioEngine = CyberAudioEngine(appContext)
+  private val haptics = CyberHaptics(appContext)
 
   val engine = CyberpedeEngine(this)
 
@@ -46,6 +47,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
       _musicState.value = _musicState.value.copy(currentTrackTitle = title)
       publishHud()
     }
+    audioEngine.setMenuMode(true)
 
     viewModelScope.launch {
       scoreRepository.statsFlow.collect { stats ->
@@ -55,6 +57,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
         audioEngine.musicEnabled = stats.musicEnabled
         audioEngine.musicVolume = stats.musicVolume
         audioEngine.shuffleEnabled = stats.shuffleMusic
+        haptics.enabled = stats.hapticsEnabled
         engine.syncHighScore(stats.highScore)
 
         _musicState.value =
@@ -63,6 +66,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
             musicEnabled = stats.musicEnabled,
             musicVolume = stats.musicVolume,
             shuffleEnabled = stats.shuffleMusic,
+            hapticsEnabled = stats.hapticsEnabled,
           )
 
         val sourceKey =
@@ -119,11 +123,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
             _musicState.value.copy(
               isScanning = false,
               tracks = emptyList(),
-              sourceLabel = "Built-in Cyber Rain",
-              currentTrackTitle = null,
+              sourceLabel = "Built-in: Neon Armory",
+              currentTrackTitle = audioEngine.currentTrackTitle(),
             )
         }
       }
+      publishHud()
     }
   }
 
@@ -136,10 +141,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun startNewGame() {
+    haptics.startImpact()
     audioEngine.playPowerStart()
+    audioEngine.setMenuMode(false)
     engine.startNewGame()
     publishHud()
   }
+
+  fun triggerUiTap() = haptics.uiTap()
+
+  fun triggerSplashPulse() = haptics.splashPulse()
 
   fun setForegroundActive(active: Boolean) {
     audioEngine.setForegroundActive(active)
@@ -149,24 +160,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun pauseGame() {
+    haptics.uiTap()
     engine.pauseGame()
     publishHud()
   }
 
   fun resumeGame() {
+    haptics.uiTap()
     engine.resumeGame()
     publishHud()
   }
 
   fun returnToMenu() {
+    haptics.uiTap()
     if (engine.score > 0) {
       viewModelScope.launch { scoreRepository.recordRunResult(engine.score, engine.wave) }
     }
     engine.returnToMenu()
+    audioEngine.setMenuMode(true)
     publishHud()
   }
 
   fun openSettings() {
+    haptics.uiTap()
     if (engine.phase == GamePhase.PLAYING || engine.phase == GamePhase.WAVE_TRANSITION) {
       engine.pauseGame()
       publishHud()
@@ -175,10 +191,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun closeSettings() {
+    haptics.uiTap()
     _settingsOpen.value = false
   }
 
   fun toggleSound() {
+    haptics.uiTap()
     val next = !soundEnabled
     soundEnabled = next
     audioEngine.sfxEnabled = next
@@ -194,6 +212,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun setMusicEnabled(enabled: Boolean) {
+    haptics.uiTap()
     audioEngine.musicEnabled = enabled
     _musicState.value = _musicState.value.copy(musicEnabled = enabled)
     viewModelScope.launch { scoreRepository.setMusicEnabled(enabled) }
@@ -208,31 +227,51 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   fun setShuffleMusic(shuffle: Boolean) {
+    haptics.uiTap()
     audioEngine.shuffleEnabled = shuffle
     _musicState.value = _musicState.value.copy(shuffleEnabled = shuffle)
     viewModelScope.launch { scoreRepository.setShuffleMusic(shuffle) }
   }
 
+  fun setHapticsEnabled(enabled: Boolean) {
+    haptics.enabled = enabled
+    if (enabled) haptics.uiTap()
+    _musicState.value = _musicState.value.copy(hapticsEnabled = enabled)
+    viewModelScope.launch { scoreRepository.setHapticsEnabled(enabled) }
+  }
+
   fun onMusicFolderPicked(treeUri: Uri) {
+    haptics.uiTap()
     CustomMusicScanner.takePersistableFolderPermission(appContext, treeUri)
     viewModelScope.launch { scoreRepository.setMusicFolderUri(treeUri.toString()) }
   }
 
   fun onMusicFilesPicked(fileUris: List<Uri>) {
     if (fileUris.isEmpty()) return
+    haptics.uiTap()
     fileUris.forEach { CustomMusicScanner.takePersistableFilePermission(appContext, it) }
     viewModelScope.launch { scoreRepository.setCustomFileUris(fileUris.map { it.toString() }) }
   }
 
   fun clearCustomMusic() {
+    haptics.uiTap()
     viewModelScope.launch { scoreRepository.clearCustomMusic() }
   }
 
-  fun nextTrack() = audioEngine.nextTrack()
+  fun nextTrack() {
+    haptics.uiTap()
+    audioEngine.nextTrack()
+  }
 
-  fun previousTrack() = audioEngine.previousTrack()
+  fun previousTrack() {
+    haptics.uiTap()
+    audioEngine.previousTrack()
+  }
 
-  fun playTrackAt(index: Int) = audioEngine.playTrackAt(index)
+  fun playTrackAt(index: Int) {
+    haptics.uiTap()
+    audioEngine.playTrackAt(index)
+  }
 
   fun onDragMove(dxCells: Float, dyCells: Float) {
     engine.movePlayerByDelta(dxCells, dyCells)
@@ -251,21 +290,43 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
     }
   }
 
-  override fun onLaserFired() = audioEngine.playLaser()
+  override fun onLaserFired() {
+    audioEngine.playLaser()
+    haptics.laserTick()
+  }
 
-  override fun onMushroomHit() = audioEngine.playMushroomHit()
+  override fun onMushroomHit() {
+    audioEngine.playMushroomHit()
+    haptics.mushroomHit()
+  }
 
-  override fun onExplosion() = audioEngine.playExplosion()
+  override fun onExplosion() {
+    audioEngine.playExplosion()
+    haptics.explosion()
+  }
 
-  override fun onCentipedeSplit() = audioEngine.playSplit()
+  override fun onCentipedeSplit() {
+    audioEngine.playSplit()
+    haptics.centipedeSplit()
+  }
 
-  override fun onShieldHit() = audioEngine.playShieldHit()
+  override fun onShieldHit() {
+    audioEngine.playShieldHit()
+    haptics.shieldHit()
+  }
 
-  override fun onWaveClear() = audioEngine.playWaveClear()
+  override fun onWaveClear() {
+    audioEngine.playWaveClear()
+    haptics.waveClear()
+  }
 
-  override fun onFleaSpawn() = audioEngine.playFleaDrop()
+  override fun onFleaSpawn() {
+    audioEngine.playFleaDrop()
+    haptics.fleaSpawn()
+  }
 
   override fun onGameOver(finalScore: Int, finalWave: Int) {
+    haptics.gameOver()
     viewModelScope.launch { scoreRepository.recordRunResult(finalScore, finalWave) }
   }
 

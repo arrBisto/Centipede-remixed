@@ -16,7 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -26,28 +27,20 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -63,12 +56,7 @@ import com.example.game.GamePhase
 import com.example.game.HudSnapshot
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.CyberSteelBorder
-import com.example.ui.theme.CyberSteelDark
-import com.example.ui.theme.CyberVoid
-import com.example.ui.theme.HudTextPrimary
 import com.example.ui.theme.HudTextSecondary
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.OrbitronFontFamily
 import com.example.ui.theme.PlasmaAmber
 import com.example.ui.theme.ToxicGreen
@@ -82,11 +70,11 @@ fun TopCyberHud(
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val fmt = NumberFormat.getIntegerInstance(Locale.US)
+  val fmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
   val pulseTransition = rememberInfiniteTransition(label = "hud_score_pulse")
   val glowPulse by
     pulseTransition.animateFloat(
-      initialValue = 0.68f,
+      initialValue = 0.72f,
       targetValue = 1.0f,
       animationSpec =
         infiniteRepeatable(
@@ -102,205 +90,217 @@ fun TopCyberHud(
         .fillMaxWidth()
         .background(
           Brush.verticalGradient(
-            colors = listOf(Color(0xFF070C14), Color(0xFF0E1824))
+            colors = listOf(Color(0xFF060A10), Color(0xFF0C141F))
           )
         )
         .windowInsetsPadding(WindowInsets.statusBars)
   ) {
-    // Active Track Ticker above the scoreboard
-    if (hud.musicEnabled) {
-      val trackLabel = hud.nowPlayingTrack ?: "Cyber Rain Grid"
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF050A11))
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Filled.MusicNote,
-          contentDescription = null,
-          tint = NeonMagenta,
-          modifier = Modifier.size(13.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text = "NOW PLAYING: $trackLabel",
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.sp),
-          color = NeonCyan,
-          maxLines = 1,
-          modifier = Modifier.basicMarquee(),
-        )
-      }
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(CyberSteelBorder.copy(alpha = 0.55f))
-      )
-    }
-
+    // Active Music Track Ticker + Sector Wave Label above the Scoreboard
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .background(Color(0xFF05080D))
+          .padding(horizontal = 10.dp, vertical = 3.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Left: High Score & Wave/Sector
-      Column(modifier = Modifier.weight(0.92f)) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (hud.musicEnabled) {
+          Image(
+            painter = painterResource(R.drawable.ui_icon_music),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          Text(
+            text = "NOW PLAYING: ${hud.nowPlayingTrack ?: "NEON ARMORY"}",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.9.sp),
+            color = ToxicGreen,
+            maxLines = 1,
+            modifier = Modifier.basicMarquee(),
+          )
+        } else {
+          Text(
+            text = "AUDIO: MUSIC MUTED",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.8.sp),
+            color = HudTextSecondary,
+            maxLines = 1,
+          )
+        }
+      }
+      if (hud.doubleScoreTimeLeft > 0f) {
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
-          text = "HIGH: ${fmt.format(hud.highScore)}",
-          style = MaterialTheme.typography.labelSmall,
-          color = PlasmaAmber.copy(alpha = 0.9f),
+          text = "2X ${String.format(Locale.US, "%.1fs", hud.doubleScoreTimeLeft)}",
+          style =
+            MaterialTheme.typography.labelSmall.copy(
+              fontFamily = OrbitronFontFamily,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Black,
+            ),
+          color = Color(0xFFFFD54F),
           maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = "W${hud.wave} // ${hud.sectorCode}",
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-          color = hud.biome.primaryColor,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          modifier =
+            Modifier
+              .clip(RoundedCornerShape(4.dp))
+              .background(Color(0xFF3E1306))
+              .border(1.dp, PlasmaAmber, RoundedCornerShape(4.dp))
+              .padding(horizontal = 5.dp, vertical = 1.dp),
         )
       }
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = "W${hud.wave} // ${hud.biome.displayName}",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+        color = hud.biome.primaryColor,
+        maxLines = 1,
+      )
+    }
 
-      // Center: Chamfered Holographic Glowing Score Pod
+    Box(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .height(1.dp)
+          .background(CyberSteelBorder.copy(alpha = 0.55f))
+    )
+
+    // Industrial Dual Score & High Score Card Frame + Themed Metallic Action Icons
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
       Box(
         modifier =
           Modifier
-            .drawBehind {
-              val w = size.width
-              val h = size.height
-              val cut = 10.dp.toPx()
-
-              // Outer volumetric biome halo
-              drawCircle(
-                brush =
-                  Brush.radialGradient(
-                    colors = listOf(hud.biome.primaryColor.copy(alpha = 0.28f * glowPulse), Color.Transparent),
-                    center = Offset(w * 0.5f, h * 0.5f),
-                    radius = w * 0.65f,
-                  ),
-                radius = w * 0.65f,
-                center = Offset(w * 0.5f, h * 0.5f),
-              )
-
-              val podPath =
-                Path().apply {
-                  moveTo(cut, 0f)
-                  lineTo(w - cut, 0f)
-                  lineTo(w, cut)
-                  lineTo(w, h - cut)
-                  lineTo(w - cut, h)
-                  lineTo(cut, h)
-                  lineTo(0f, h - cut)
-                  lineTo(0f, cut)
-                  close()
-                }
-
-              // Dark metallic pod fill
-              drawPath(
-                path = podPath,
-                brush =
-                  Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A1624), Color(0xFF050A12))
-                  ),
-              )
-
-              // Inner horizontal scanline glow bar
-              drawLine(
-                brush =
-                  Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, hud.biome.primaryColor.copy(alpha = 0.35f * glowPulse), Color.Transparent)
-                  ),
-                start = Offset(cut, h * 0.25f),
-                end = Offset(w - cut, h * 0.25f),
-                strokeWidth = 1.5f,
-              )
-
-              // Glowing neon frame border
-              drawPath(
-                path = podPath,
-                brush =
-                  Brush.horizontalGradient(
-                    colors =
-                      listOf(
-                        hud.biome.primaryColor.copy(alpha = 0.85f * glowPulse),
-                        hud.biome.secondaryColor.copy(alpha = 0.78f * glowPulse),
-                        hud.biome.primaryColor.copy(alpha = 0.85f * glowPulse),
-                      )
-                  ),
-                style = Stroke(width = 2.2f),
-              )
-
-              // Bright cyber corner accents
-              val br = 7.dp.toPx()
-              drawLine(hud.biome.primaryColor, Offset(cut, 0f), Offset(cut + br, 0f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-              drawLine(hud.biome.primaryColor, Offset(w - cut - br, 0f), Offset(w - cut, 0f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-              drawLine(hud.biome.secondaryColor, Offset(cut, h), Offset(cut + br, h), strokeWidth = 3.5f, cap = StrokeCap.Round)
-              drawLine(hud.biome.secondaryColor, Offset(w - cut - br, h), Offset(w - cut, h), strokeWidth = 3.5f, cap = StrokeCap.Round)
-            }
-            .padding(horizontal = 15.dp, vertical = 4.dp),
+            .weight(1f)
+            .aspectRatio(697f / 134f),
         contentAlignment = Alignment.Center,
       ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Text(
-            text = stringResource(R.string.hud_score),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp),
-            color = hud.biome.primaryColor,
-          )
-          val scoreText = fmt.format(hud.score)
-          val scoreBaseStyle =
-            TextStyle(
-              fontFamily = OrbitronFontFamily,
-              fontSize = 29.sp,
-              fontWeight = FontWeight.Black,
-              letterSpacing = 1.6.sp,
-            )
-          Box(contentAlignment = Alignment.Center) {
+        Image(
+          painter = painterResource(R.drawable.ui_score_panel),
+          contentDescription = "Industrial score and high score readout",
+          contentScale = ContentScale.FillBounds,
+          modifier = Modifier.fillMaxSize(),
+        )
+        // Overlay crisp dynamic SCORE (emerald CRT window) & HIGH (red-orange CRT window)
+        Row(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .padding(start = 24.dp, end = 20.dp, top = 6.dp, bottom = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          // Left: SCORE
+          Row(
+            modifier = Modifier.weight(1.78f).padding(start = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
             Text(
-              text = scoreText,
-              style = scoreBaseStyle.copy(drawStyle = Stroke(width = 2.0f, join = StrokeJoin.Round)),
-              color = Color.White,
-              maxLines = 1,
-              softWrap = false,
-            )
-            Text(
-              text = scoreText,
+              text = "SCORE:",
               style =
-                scoreBaseStyle.copy(
+                TextStyle(
+                  fontFamily = OrbitronFontFamily,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  letterSpacing = 0.8.sp,
+                  shadow = Shadow(color = ToxicGreen.copy(alpha = 0.65f), blurRadius = 8f),
+                ),
+              color = Color(0xFF7BFFAC),
+              maxLines = 1,
+            )
+            Text(
+              text = fmt.format(hud.score),
+              style =
+                TextStyle(
+                  fontFamily = OrbitronFontFamily,
+                  fontSize = 21.sp,
+                  fontWeight = FontWeight.Black,
+                  letterSpacing = 1.0.sp,
                   shadow =
                     Shadow(
-                      color = hud.biome.primaryColor.copy(alpha = 0.88f * glowPulse),
+                      color = ToxicGreen.copy(alpha = 0.90f * glowPulse),
                       offset = Offset.Zero,
-                      blurRadius = 16f,
+                      blurRadius = 14f,
                     ),
                 ),
-              color = Color.White,
+              color = Color(0xFFD6FFE5),
               maxLines = 1,
               softWrap = false,
+            )
+          }
+
+          // Right: HIGH with Trophy Icon
+          Column(
+            modifier = Modifier.weight(1.06f).padding(start = 6.dp, end = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Image(
+                painter = painterResource(R.drawable.ui_icon_trophy),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(12.dp),
+              )
+              Text(
+                text = "HIGH",
+                style =
+                  TextStyle(
+                    fontFamily = OrbitronFontFamily,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.0.sp,
+                  ),
+                color = Color(0xFFFFA88A).copy(alpha = 0.92f),
+                maxLines = 1,
+              )
+            }
+            Text(
+              text = fmt.format(hud.highScore),
+              style =
+                TextStyle(
+                  fontFamily = OrbitronFontFamily,
+                  fontSize = 13.5.sp,
+                  fontWeight = FontWeight.Black,
+                  letterSpacing = 0.6.sp,
+                  shadow =
+                    Shadow(
+                      color = Color(0xFFFF5E2E).copy(alpha = 0.88f * glowPulse),
+                      offset = Offset.Zero,
+                      blurRadius = 10f,
+                    ),
+                ),
+              color = Color(0xFFFFDCCF),
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Clip,
             )
           }
         }
       }
 
-      // Right: Settings + Pause Controls (48dp touch targets)
-      Row(
-        modifier = Modifier.weight(0.92f),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      // Themed Metallic Settings + Pause Buttons (48dp touch targets)
+      Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
           onClick = onOpenSettings,
           modifier = Modifier.size(48.dp).testTag("hud_settings_button"),
         ) {
-          Icon(
-            imageVector = Icons.Filled.Settings,
+          Image(
+            painter = painterResource(R.drawable.ui_icon_info),
             contentDescription = "Open settings",
-            tint = NeonCyan,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(28.dp),
           )
         }
         if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.WAVE_TRANSITION) {
@@ -308,15 +308,17 @@ fun TopCyberHud(
             onClick = onPauseClick,
             modifier = Modifier.size(48.dp).testTag("pause_button"),
           ) {
-            Icon(
-              imageVector = Icons.Filled.Pause,
+            Image(
+              painter = painterResource(R.drawable.ui_icon_pause),
               contentDescription = stringResource(R.string.cd_pause),
-              tint = NeonMagenta,
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.size(28.dp),
             )
           }
         }
       }
     }
+
     Box(
       modifier =
         Modifier
@@ -326,9 +328,9 @@ fun TopCyberHud(
             Brush.horizontalGradient(
               colors =
                 listOf(
-                  hud.biome.primaryColor.copy(alpha = 0.75f),
-                  hud.biome.secondaryColor.copy(alpha = 0.88f),
-                  hud.biome.primaryColor.copy(alpha = 0.75f),
+                  hud.biome.primaryColor.copy(alpha = 0.72f),
+                  hud.biome.secondaryColor.copy(alpha = 0.85f),
+                  hud.biome.primaryColor.copy(alpha = 0.72f),
                 )
             )
           )
@@ -341,13 +343,32 @@ fun BottomCyberHud(
   hud: HudSnapshot,
   modifier: Modifier = Modifier,
 ) {
-  val shieldRatio = (hud.shieldPercent / 100f).coerceIn(0f, 1f)
+  val hullBarRes =
+    when {
+      hud.shieldPercent >= 75 -> R.drawable.ui_hull_100
+      hud.shieldPercent >= 40 -> R.drawable.ui_hull_65
+      hud.shieldPercent > 0 -> R.drawable.ui_hull_25
+      else -> R.drawable.ui_hull_0
+    }
   val shieldColor =
     when {
-      hud.shieldPercent <= 25 -> AlertCrimson
-      hud.shieldPercent <= 50 -> PlasmaAmber
-      else -> NeonCyan
+      hud.shieldPercent >= 75 -> ToxicGreen
+      hud.shieldPercent >= 40 -> PlasmaAmber
+      else -> AlertCrimson
     }
+
+  val pulse = rememberInfiniteTransition(label = "hull_pulse")
+  val criticalPulse by
+    pulse.animateFloat(
+      initialValue = 0.7f,
+      targetValue = 1.0f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "crit_pulse",
+    )
 
   Column(
     modifier =
@@ -355,7 +376,7 @@ fun BottomCyberHud(
         .fillMaxWidth()
         .background(
           Brush.verticalGradient(
-            colors = listOf(Color(0xFF0E1824), Color(0xFF070C14))
+            colors = listOf(Color(0xFF0C141F), Color(0xFF060A10))
           )
         )
         .windowInsetsPadding(WindowInsets.navigationBars)
@@ -369,96 +390,111 @@ fun BottomCyberHud(
             Brush.horizontalGradient(
               colors =
                 listOf(
-                  hud.biome.primaryColor.copy(alpha = 0.75f),
-                  hud.biome.secondaryColor.copy(alpha = 0.88f),
-                  hud.biome.primaryColor.copy(alpha = 0.75f),
+                  hud.biome.primaryColor.copy(alpha = 0.72f),
+                  hud.biome.secondaryColor.copy(alpha = 0.85f),
+                  hud.biome.primaryColor.copy(alpha = 0.72f),
                 )
             )
           )
     )
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Lives Icons
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = stringResource(R.string.hud_lives),
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-          color = HudTextSecondary,
-        )
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-          repeat(GameConfig.MAX_LIVES) { index ->
-            val alive = index < hud.lives
-            Image(
-              painter = painterResource(R.drawable.sprite_player_ship),
-              contentDescription = null,
-              contentScale = ContentScale.Fit,
-              alpha = if (alive) 1f else 0.18f,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-      }
-
-      // Energy Shield Bar
-      Column(
-        modifier = Modifier.weight(1.35f).padding(horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+      // 3 Radar Reticle Life Icons (new UI kit asset)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
       ) {
-        Text(
-          text = "${stringResource(R.string.hud_shield)}: ${hud.shieldPercent}%",
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-          color = shieldColor,
-          maxLines = 1,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Box(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .height(10.dp)
-              .clip(RoundedCornerShape(3.dp))
-              .background(CyberSteelDark)
-              .border(1.dp, CyberSteelBorder, RoundedCornerShape(3.dp))
-        ) {
-          Box(
-            modifier =
-              Modifier
-                .fillMaxWidth(shieldRatio)
-                .fillMaxHeight()
-                .background(
-                  Brush.horizontalGradient(
-                    colors = listOf(shieldColor.copy(alpha = 0.7f), shieldColor)
-                  )
-                )
+        val visibleSlots = maxOf(GameConfig.INITIAL_LIVES, hud.lives)
+        repeat(visibleSlots.coerceAtMost(GameConfig.MAX_LIVES)) { index ->
+          val alive = index < hud.lives
+          Image(
+            painter = painterResource(R.drawable.ui_life_ship),
+            contentDescription = if (alive) "Active ship life" else "Lost ship life",
+            contentScale = ContentScale.Fit,
+            alpha = if (alive) 1f else 0.22f,
+            modifier = Modifier.size(30.dp),
           )
         }
       }
 
-      // Weapon Status
+      // Industrial Segmented Hull Stability Bar (4 states from UI kit)
       Column(
-        modifier = Modifier.weight(1.1f),
+        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .aspectRatio(596f / 106f)
+              .alpha(if (hud.shieldPercent in 1..39) criticalPulse else 1f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            painter = painterResource(hullBarRes),
+            contentDescription = "Hull stability ${hud.shieldPercent}%",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        Text(
+          text = "HULL ${hud.shieldPercent}%",
+          style =
+            MaterialTheme.typography.labelSmall.copy(
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 1.0.sp,
+            ),
+          color = shieldColor,
+          maxLines = 1,
+        )
+      }
+
+      // Weapon Tier Readout
+      Column(
         horizontalAlignment = Alignment.End,
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF0A111A))
+            .border(1.dp, CyberSteelBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 4.dp),
       ) {
         Text(
           text = stringResource(R.string.hud_weapon),
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
           color = HudTextSecondary,
         )
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = "PLASMA ${hud.weaponTier}",
+          text =
+            if (hud.weaponTimeLeft > 0f) {
+              "${hud.weaponTier} ${String.format(Locale.US, "%.1fs", hud.weaponTimeLeft)}"
+            } else {
+              hud.weaponTier
+            },
           style =
             MaterialTheme.typography.labelMedium.copy(
-              fontSize = 10.5.sp,
-              fontWeight = FontWeight.Bold,
+              fontFamily = OrbitronFontFamily,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Black,
             ),
-          color = if (hud.weaponTier == "[MAX]") ToxicGreen else PlasmaAmber,
+          color =
+            when {
+              hud.weaponTimeLeft > 0f ->
+                when (hud.weaponTier) {
+                  "LASER" -> ToxicGreen
+                  "ARC" -> Color(0xFF9E8CFF)
+                  "FLAME" -> Color(0xFFFF7A26)
+                  "MG-EXP" -> PlasmaAmber
+                  else -> ToxicGreen
+                }
+              hud.weaponTier == "[MAX]" -> ToxicGreen
+              else -> PlasmaAmber
+            },
           maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
       }
     }

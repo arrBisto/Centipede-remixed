@@ -7,11 +7,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,23 +24,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -56,178 +55,11 @@ import com.example.ui.theme.HudTextPrimary
 import com.example.ui.theme.HudTextSecondary
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.OrbitronFontFamily
 import com.example.ui.theme.PlasmaAmber
 import com.example.ui.theme.ToxicGreen
 import java.text.NumberFormat
 import java.util.Locale
-
-@Composable
-fun StartOverlay(
-  hud: HudSnapshot,
-  onStartClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val fmt = NumberFormat.getIntegerInstance(Locale.US)
-  Box(
-    modifier =
-      modifier
-        .fillMaxSize()
-        .background(CyberVoid.copy(alpha = 0.78f))
-        .padding(20.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Column(
-      modifier =
-        Modifier
-          .widthIn(max = 460.dp)
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(14.dp))
-          .background(
-            Brush.verticalGradient(
-              colors = listOf(Color(0xF00D1622), Color(0xF5070B11))
-            )
-          )
-          .border(1.5.dp, NeonCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-          .padding(18.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      // Hero concept art banner
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .height(168.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, NeonMagenta.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-      ) {
-        Image(
-          painter = painterResource(R.drawable.hero_cyber_grid),
-          contentDescription = "Cyberpede industrial grid battle",
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .background(
-                Brush.verticalGradient(
-                  colors = listOf(Color.Transparent, CyberVoid.copy(alpha = 0.85f))
-                )
-              )
-        )
-        Text(
-          text = "CYBERPEDE",
-          style = MaterialTheme.typography.headlineMedium.copy(
-            fontSize = 30.sp,
-            letterSpacing = 3.5.sp,
-          ),
-          color = NeonCyan,
-          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-        )
-      }
-
-      Spacer(modifier = Modifier.height(14.dp))
-
-      // High Score telemetry card
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(CyberSteelDark)
-            .border(1.dp, CyberSteelBorder, RoundedCornerShape(8.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = stringResource(R.string.hud_high_score),
-          style = MaterialTheme.typography.labelMedium,
-          color = HudTextSecondary,
-        )
-        Text(
-          text = fmt.format(hud.highScore),
-          style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
-          color = PlasmaAmber,
-        )
-      }
-
-      Spacer(modifier = Modifier.height(12.dp))
-
-      // Controls & Threat Briefing
-      Column(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(CyberVoid.copy(alpha = 0.65f))
-            .border(1.dp, CyberSteelBorder.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        BriefingRow(color = NeonCyan, label = "TOUCH & DRAG", detail = "Steer fighter across lower bay")
-        BriefingRow(color = ToxicGreen, label = "AUTO-PLASMA", detail = "Twin cannons fire continuously")
-        BriefingRow(color = NeonMagenta, label = "SPLIT PROTOCOL", detail = "Sever segments to fracture chains")
-      }
-
-      Spacer(modifier = Modifier.height(16.dp))
-
-      Button(
-        onClick = onStartClick,
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = NeonCyan,
-            contentColor = CyberVoid,
-          ),
-        shape = RoundedCornerShape(10.dp),
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .testTag("start_game_button"),
-      ) {
-        Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = stringResource(R.string.action_deploy),
-          style = MaterialTheme.typography.titleMedium.copy(
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp,
-          ),
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun BriefingRow(color: Color, label: String, detail: String) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Box(
-      modifier =
-        Modifier
-          .size(8.dp)
-          .clip(RoundedCornerShape(2.dp))
-          .background(color)
-    )
-    Spacer(modifier = Modifier.width(8.dp))
-    Text(
-      text = "$label:",
-      style = MaterialTheme.typography.labelMedium,
-      color = color,
-    )
-    Spacer(modifier = Modifier.width(6.dp))
-    Text(
-      text = detail,
-      style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.5.sp),
-      color = HudTextPrimary.copy(alpha = 0.9f),
-    )
-  }
-}
 
 @Composable
 fun PauseOverlay(
@@ -238,6 +70,7 @@ fun PauseOverlay(
   onAbortToMenu: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val fmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
   BackHandler(enabled = hud.phase == GamePhase.PAUSED) {
     onResume()
   }
@@ -252,100 +85,173 @@ fun PauseOverlay(
       modifier =
         Modifier
           .fillMaxSize()
-          .background(CyberVoid.copy(alpha = 0.80f))
-          .padding(24.dp),
+          .background(CyberVoid.copy(alpha = 0.82f))
+          .padding(20.dp),
       contentAlignment = Alignment.Center,
     ) {
-      Column(
+      // Red-LED Industrial Metallic Panel Frame (ui_panel_main)
+      Box(
         modifier =
           Modifier
-            .widthIn(max = 380.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xF20D1622))
-            .border(1.5.dp, NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .widthIn(max = 390.dp)
+            .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
       ) {
-        Icon(
-          imageVector = Icons.Filled.Shield,
+        Image(
+          painter = painterResource(R.drawable.ui_panel_main),
           contentDescription = null,
-          tint = NeonCyan,
-          modifier = Modifier.size(34.dp),
+          contentScale = ContentScale.FillBounds,
+          modifier = Modifier.matchParentSize(),
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-          text = stringResource(R.string.title_paused),
-          style = MaterialTheme.typography.headlineMedium,
-          color = NeonCyan,
-          textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = "WAVE ${hud.wave} // ${hud.sectorCode}",
-          style = MaterialTheme.typography.labelMedium,
-          color = HudTextSecondary,
-        )
-        Spacer(modifier = Modifier.height(18.dp))
 
-        Button(
-          onClick = onResume,
-          colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = CyberVoid),
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(50.dp).testTag("resume_button"),
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 30.dp, vertical = 30.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
-          Spacer(modifier = Modifier.width(6.dp))
+          // Industrial Header Banner
+          Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(802f / 209f),
+            contentAlignment = Alignment.Center,
+          ) {
+            Image(
+              painter = painterResource(R.drawable.ui_banner_wide),
+              contentDescription = null,
+              contentScale = ContentScale.FillBounds,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.padding(top = 6.dp),
+            ) {
+              Image(
+                painter = painterResource(R.drawable.ui_icon_pause),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(22.dp),
+              )
+              Text(
+                text = stringResource(R.string.title_paused),
+                style =
+                  MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = OrbitronFontFamily,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.sp,
+                  ),
+                color = Color(0xFFFFE0D6),
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = stringResource(R.string.action_resume),
-            style = MaterialTheme.typography.titleMedium,
+            text = "WAVE ${hud.wave} // ${hud.biome.displayName}",
+            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+            color = hud.biome.primaryColor,
           )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+          Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedButton(
-          onClick = onRestart,
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_restart_button"),
-        ) {
-          Icon(imageVector = Icons.Filled.Refresh, contentDescription = null, tint = PlasmaAmber)
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = stringResource(R.string.action_restart),
-            style = MaterialTheme.typography.titleMedium,
-            color = PlasmaAmber,
+          // High Score readout with Trophy Icon in Amber Tile
+          StatRowWithIcon(
+            tileRes = R.drawable.ui_tile_amber,
+            iconRes = R.drawable.ui_icon_trophy,
+            label = "HIGH SCORE",
+            value = fmt.format(hud.highScore),
+            valueColor = PlasmaAmber,
           )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedButton(
-          onClick = onOpenSettings,
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_settings_button"),
-        ) {
-          Icon(imageVector = Icons.Filled.Settings, contentDescription = null, tint = NeonCyan)
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "SETTINGS / MUSIC",
-            style = MaterialTheme.typography.titleMedium,
-            color = NeonCyan,
+          Spacer(modifier = Modifier.height(8.dp))
+          StatRowWithIcon(
+            tileRes = R.drawable.ui_tile_green,
+            iconRes = R.drawable.ui_life_ship,
+            label = "SCORE",
+            value = fmt.format(hud.score),
+            valueColor = ToxicGreen,
           )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+          Spacer(modifier = Modifier.height(16.dp))
 
-        OutlinedButton(
-          onClick = onAbortToMenu,
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("abort_menu_button"),
-        ) {
-          Text(
-            text = stringResource(R.string.action_main_menu),
-            style = MaterialTheme.typography.titleMedium,
-            color = HudTextSecondary,
-          )
+          // Industrial Action Buttons Row: CONFIRM (Resume) + BACK (Main Menu)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            MetallicImageButton(
+              drawableRes = R.drawable.ui_btn_back,
+              contentDescription = stringResource(R.string.action_main_menu),
+              onClick = onAbortToMenu,
+              modifier = Modifier.weight(1f).aspectRatio(190f / 79f).testTag("abort_menu_button"),
+            )
+            MetallicImageButton(
+              drawableRes = R.drawable.ui_btn_confirm,
+              contentDescription = stringResource(R.string.action_resume),
+              onClick = onResume,
+              modifier = Modifier.weight(1f).aspectRatio(190f / 79f).testTag("resume_button"),
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+
+          // Restart & Settings Secondary Industrial Buttons
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = onRestart,
+              shape = RoundedCornerShape(10.dp),
+              modifier =
+                Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .background(CyberVoid.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                  .testTag("pause_restart_button"),
+            ) {
+              Image(
+                painter = painterResource(R.drawable.ui_icon_restart),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "RESTART",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = PlasmaAmber,
+                maxLines = 1,
+              )
+            }
+            OutlinedButton(
+              onClick = onOpenSettings,
+              shape = RoundedCornerShape(10.dp),
+              modifier =
+                Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .background(CyberVoid.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                  .testTag("pause_settings_button"),
+            ) {
+              Image(
+                painter = painterResource(R.drawable.ui_icon_info),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "SETTINGS",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = NeonCyan,
+                maxLines = 1,
+              )
+            }
+          }
         }
       }
     }
@@ -359,7 +265,7 @@ fun GameOverOverlay(
   onMainMenu: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val fmt = NumberFormat.getIntegerInstance(Locale.US)
+  val fmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
   BackHandler(enabled = hud.phase == GamePhase.GAME_OVER) {
     onMainMenu()
   }
@@ -374,74 +280,147 @@ fun GameOverOverlay(
       modifier =
         Modifier
           .fillMaxSize()
-          .background(CyberVoid.copy(alpha = 0.84f))
-          .padding(24.dp),
+          .background(CyberVoid.copy(alpha = 0.85f))
+          .padding(20.dp),
       contentAlignment = Alignment.Center,
     ) {
-      Column(
+      Box(
         modifier =
           Modifier
             .widthIn(max = 400.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xF5110B14))
-            .border(1.5.dp, AlertCrimson.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
       ) {
-        Text(
-          text = stringResource(R.string.title_game_over),
-          style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 2.5.sp),
-          color = AlertCrimson,
-          textAlign = TextAlign.Center,
+        Image(
+          painter = painterResource(R.drawable.ui_panel_main),
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
+          modifier = Modifier.matchParentSize(),
         )
-        if (hud.isNewHighScore) {
-          Spacer(modifier = Modifier.height(6.dp))
-          Text(
-            text = "NEW SECTOR RECORD",
-            style = MaterialTheme.typography.labelMedium,
-            color = ToxicGreen,
-          )
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        StatRow(label = "FINAL SCORE", value = fmt.format(hud.score), valueColor = HudTextPrimary)
-        Spacer(modifier = Modifier.height(8.dp))
-        StatRow(label = "HIGH SCORE", value = fmt.format(hud.highScore), valueColor = PlasmaAmber)
-        Spacer(modifier = Modifier.height(8.dp))
-        StatRow(label = "SECTOR REACHED", value = "WAVE ${hud.wave}", valueColor = NeonCyan)
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Button(
-          onClick = onRestart,
-          colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta, contentColor = CyberVoid),
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(54.dp).testTag("restart_game_button"),
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 30.dp, vertical = 30.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Icon(imageVector = Icons.Filled.Refresh, contentDescription = null)
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(
-            text = stringResource(R.string.action_restart),
-            style = MaterialTheme.typography.titleMedium.copy(
-              fontWeight = FontWeight.Bold,
-              letterSpacing = 2.sp,
-            ),
+          // Industrial Header Banner
+          Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(802f / 209f),
+            contentAlignment = Alignment.Center,
+          ) {
+            Image(
+              painter = painterResource(R.drawable.ui_banner_wide),
+              contentDescription = null,
+              contentScale = ContentScale.FillBounds,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Text(
+              text = stringResource(R.string.title_game_over),
+              style =
+                MaterialTheme.typography.titleLarge.copy(
+                  fontFamily = OrbitronFontFamily,
+                  fontSize = 19.sp,
+                  fontWeight = FontWeight.Black,
+                  letterSpacing = 2.2.sp,
+                ),
+              color = AlertCrimson,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(top = 6.dp),
+            )
+          }
+
+          if (hud.isNewHighScore) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Image(
+                painter = painterResource(R.drawable.ui_icon_trophy),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(22.dp),
+              )
+              Text(
+                text = "NEW SECTOR RECORD",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
+                color = ToxicGreen,
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+
+          StatRowWithIcon(
+            tileRes = R.drawable.ui_tile_green,
+            iconRes = R.drawable.ui_life_ship,
+            label = "FINAL SCORE",
+            value = fmt.format(hud.score),
+            valueColor = HudTextPrimary,
           )
-        }
+          Spacer(modifier = Modifier.height(8.dp))
+          StatRowWithIcon(
+            tileRes = R.drawable.ui_tile_amber,
+            iconRes = R.drawable.ui_icon_trophy,
+            label = "HIGH SCORE",
+            value = fmt.format(hud.highScore),
+            valueColor = PlasmaAmber,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          StatRowWithIcon(
+            tileRes = R.drawable.ui_tile_purple,
+            iconRes = R.drawable.ui_icon_controls,
+            label = "SECTOR REACHED",
+            value = "WAVE ${hud.wave}",
+            valueColor = NeonCyan,
+          )
 
-        Spacer(modifier = Modifier.height(10.dp))
+          Spacer(modifier = Modifier.height(18.dp))
 
-        OutlinedButton(
-          onClick = onMainMenu,
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("game_over_menu_button"),
-        ) {
-          Text(
-            text = stringResource(R.string.action_main_menu),
-            style = MaterialTheme.typography.titleMedium,
-            color = HudTextSecondary,
+          // Replay button styled with industrial glow
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                  Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF280B1A), Color(0xFF4A132F), Color(0xFF280B1A))
+                  )
+                )
+                .border(1.5.dp, NeonMagenta.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                .clickable(onClick = onRestart)
+                .testTag("restart_game_button"),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Image(
+              painter = painterResource(R.drawable.ui_icon_restart),
+              contentDescription = null,
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = stringResource(R.string.action_restart),
+              style =
+                MaterialTheme.typography.titleMedium.copy(
+                  fontFamily = OrbitronFontFamily,
+                  fontWeight = FontWeight.Black,
+                  letterSpacing = 1.8.sp,
+                ),
+              color = Color.White,
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+
+          // Industrial Metallic BACK Button -> Main Menu
+          MetallicImageButton(
+            drawableRes = R.drawable.ui_btn_back,
+            contentDescription = stringResource(R.string.action_main_menu),
+            onClick = onMainMenu,
+            modifier = Modifier.width(176.dp).aspectRatio(190f / 79f).testTag("game_over_menu_button"),
           )
         }
       }
@@ -450,19 +429,79 @@ fun GameOverOverlay(
 }
 
 @Composable
-private fun StatRow(label: String, value: String, valueColor: Color) {
+fun MetallicImageButton(
+  drawableRes: Int,
+  contentDescription: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  Box(
+    modifier =
+      modifier
+        .graphicsLayer {
+          val s = if (pressed) 0.94f else 1f
+          scaleX = s
+          scaleY = s
+          alpha = if (pressed) 0.92f else 1f
+        }
+        .clickable(
+          interactionSource = interactionSource,
+          indication = null,
+          onClick = onClick,
+        ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Image(
+      painter = painterResource(drawableRes),
+      contentDescription = contentDescription,
+      contentScale = ContentScale.Fit,
+      modifier = Modifier.fillMaxSize(),
+    )
+  }
+}
+
+@Composable
+private fun StatRowWithIcon(
+  tileRes: Int,
+  iconRes: Int,
+  label: String,
+  value: String,
+  valueColor: Color,
+) {
   Row(
     modifier =
       Modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(8.dp))
-        .background(CyberSteelDark)
+        .background(CyberSteelDark.copy(alpha = 0.88f))
         .border(1.dp, CyberSteelBorder, RoundedCornerShape(8.dp))
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(text = label, style = MaterialTheme.typography.labelMedium, color = HudTextSecondary)
-    Text(text = value, style = MaterialTheme.typography.titleMedium, color = valueColor)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+        Image(
+          painter = painterResource(tileRes),
+          contentDescription = null,
+          contentScale = ContentScale.Fit,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Image(
+          painter = painterResource(iconRes),
+          contentDescription = null,
+          contentScale = ContentScale.Fit,
+          modifier = Modifier.size(19.dp),
+        )
+      }
+      Text(text = label, style = MaterialTheme.typography.labelMedium, color = HudTextSecondary)
+    }
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleMedium.copy(fontFamily = OrbitronFontFamily, fontWeight = FontWeight.Black),
+      color = valueColor,
+    )
   }
 }
