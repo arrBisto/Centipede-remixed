@@ -105,30 +105,43 @@ fun CyberpedeScreen(viewModel: GameViewModel = viewModel()) {
     }
   }
 
+  val frameTickProvider = androidx.compose.runtime.remember(viewModel) { { viewModel.frameTick } }
+  val elapsedSecProvider = androidx.compose.runtime.remember(viewModel) { { viewModel.engine.elapsedSec } }
+  val onDragCells = androidx.compose.runtime.remember(viewModel) { { dx: Float, dy: Float -> viewModel.onDragMove(dx, dy) } }
+  val onPause = androidx.compose.runtime.remember(viewModel) { { viewModel.pauseGame() } }
+  val onResume = androidx.compose.runtime.remember(viewModel) { { viewModel.resumeGame() } }
+  val onStart = androidx.compose.runtime.remember(viewModel) { { viewModel.startNewGame() } }
+  val onReturnMenu = androidx.compose.runtime.remember(viewModel) { { viewModel.returnToMenu() } }
+  val onOpenSettings = androidx.compose.runtime.remember(viewModel) { { viewModel.openSettings() } }
+  val onCloseSettings = androidx.compose.runtime.remember(viewModel) { { viewModel.closeSettings() } }
+  val onToggleSound = androidx.compose.runtime.remember(viewModel) { { viewModel.toggleSound() } }
+  val onSplashTap = androidx.compose.runtime.remember(viewModel) { { viewModel.triggerSplashPulse() } }
+
   Box(modifier = Modifier.fillMaxSize().background(CyberVoid)) {
     if (hud.phase == GamePhase.START) {
       CyberSplashScreen(
         hud = hud,
-        elapsedSec = viewModel.engine.elapsedSec,
-        frameTick = viewModel.frameTick,
-        onStartClick = { viewModel.startNewGame() },
-        onToggleSound = { viewModel.toggleSound() },
-        onOpenSettings = { viewModel.openSettings() },
-        onSplashTapHaptic = { viewModel.triggerSplashPulse() },
+        elapsedSecProvider = elapsedSecProvider,
+        frameTickProvider = frameTickProvider,
+        onStartClick = onStart,
+        onToggleSound = onToggleSound,
+        onOpenSettings = onOpenSettings,
+        onSplashTapHaptic = onSplashTap,
       )
     } else {
       Column(modifier = Modifier.fillMaxSize()) {
         TopCyberHud(
           hud = hud,
-          onPauseClick = { viewModel.pauseGame() },
-          onOpenSettings = { viewModel.openSettings() },
+          onPauseClick = onPause,
+          onOpenSettings = onOpenSettings,
         )
 
         Box(modifier = Modifier.weight(1f)) {
           CyberArenaCanvas(
             engine = viewModel.engine,
-            frameTick = viewModel.frameTick,
-            onDragCells = { dx, dy -> viewModel.onDragMove(dx, dy) },
+            biome = hud.biome,
+            frameTickProvider = frameTickProvider,
+            onDragCells = onDragCells,
             modifier = Modifier.fillMaxSize(),
           )
 
@@ -137,7 +150,7 @@ fun CyberpedeScreen(viewModel: GameViewModel = viewModel()) {
 
           // Brief wave announcement alert panel framed with ui_panel_alert
           androidx.compose.animation.AnimatedVisibility(
-            visible = hud.phase == GamePhase.PLAYING && viewModel.engine.waveBannerTimer > 0f,
+            visible = hud.showWaveBanner,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp),
@@ -180,35 +193,35 @@ fun CyberpedeScreen(viewModel: GameViewModel = viewModel()) {
 
     PauseOverlay(
       hud = hud,
-      onResume = { viewModel.resumeGame() },
-      onRestart = { viewModel.startNewGame() },
-      onOpenSettings = { viewModel.openSettings() },
-      onAbortToMenu = { viewModel.returnToMenu() },
+      onResume = onResume,
+      onRestart = onStart,
+      onOpenSettings = onOpenSettings,
+      onAbortToMenu = onReturnMenu,
     )
 
     GameOverOverlay(
       hud = hud,
-      onRestart = { viewModel.startNewGame() },
-      onMainMenu = { viewModel.returnToMenu() },
+      onRestart = onStart,
+      onMainMenu = onReturnMenu,
     )
 
     CyberSettingsOverlay(
       visible = settingsOpen,
       sfxEnabled = hud.soundEnabled,
       musicState = musicState,
-      onToggleSfx = { viewModel.toggleSound() },
-      onSetSfxVolume = { viewModel.setSfxVolume(it) },
-      onSetMusicEnabled = { viewModel.setMusicEnabled(it) },
-      onSetMusicVolume = { viewModel.setMusicVolume(it) },
-      onSetShuffle = { viewModel.setShuffleMusic(it) },
-      onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
-      onFolderPicked = { viewModel.onMusicFolderPicked(it) },
-      onFilesPicked = { viewModel.onMusicFilesPicked(it) },
-      onClearCustomMusic = { viewModel.clearCustomMusic() },
-      onPrevTrack = { viewModel.previousTrack() },
-      onNextTrack = { viewModel.nextTrack() },
-      onSelectTrack = { viewModel.playTrackAt(it) },
-      onClose = { viewModel.closeSettings() },
+      onToggleSfx = onToggleSound,
+      onSetSfxVolume = viewModel::setSfxVolume,
+      onSetMusicEnabled = viewModel::setMusicEnabled,
+      onSetMusicVolume = viewModel::setMusicVolume,
+      onSetShuffle = viewModel::setShuffleMusic,
+      onSetHapticsEnabled = viewModel::setHapticsEnabled,
+      onFolderPicked = viewModel::onMusicFolderPicked,
+      onFilesPicked = viewModel::onMusicFilesPicked,
+      onClearCustomMusic = viewModel::clearCustomMusic,
+      onPrevTrack = viewModel::previousTrack,
+      onNextTrack = viewModel::nextTrack,
+      onSelectTrack = viewModel::playTrackAt,
+      onClose = onCloseSettings,
     )
   }
 }

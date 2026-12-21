@@ -278,16 +278,37 @@ class GameViewModel(application: Application) : AndroidViewModel(application), E
   }
 
   private fun publishHud() {
-    val next =
+    val cur = _hudState.value
+    val track = _musicState.value.currentTrackTitle ?: audioEngine.currentTrackTitle()
+    val musicOn = _musicState.value.musicEnabled
+    val dblLeft = if (engine.doubleScoreTimer > 0f) kotlin.math.ceil(engine.doubleScoreTimer * 2f) / 2f else 0f
+    val wepLeft = if (engine.weaponTimer > 0f) kotlin.math.ceil(engine.weaponTimer * 2f) / 2f else 0f
+    val banner = engine.phase == GamePhase.PLAYING && engine.waveBannerTimer > 0f
+    val wepLabel = engine.activeWeapon.displayName
+    val unchanged =
+      cur.phase == engine.phase &&
+        cur.score == engine.score &&
+        cur.highScore == engine.highScore &&
+        cur.wave == engine.wave &&
+        cur.lives == engine.lives &&
+        cur.shieldPercent == engine.shieldPercent &&
+        cur.weaponLabel == wepLabel &&
+        cur.doubleScoreTimeLeft == dblLeft &&
+        cur.weaponTimeLeft == wepLeft &&
+        cur.soundEnabled == soundEnabled &&
+        cur.musicEnabled == musicOn &&
+        cur.nowPlayingTrack == track &&
+        cur.isNewHighScore == engine.isNewHighScore &&
+        cur.showWaveBanner == banner
+    if (unchanged) return
+
+    _hudState.value =
       engine
         .hudSnapshot(soundEnabled)
         .copy(
-          musicEnabled = _musicState.value.musicEnabled,
-          nowPlayingTrack = _musicState.value.currentTrackTitle ?: audioEngine.currentTrackTitle(),
+          musicEnabled = musicOn,
+          nowPlayingTrack = track,
         )
-    if (next != _hudState.value) {
-      _hudState.value = next
-    }
   }
 
   override fun onLaserFired() {

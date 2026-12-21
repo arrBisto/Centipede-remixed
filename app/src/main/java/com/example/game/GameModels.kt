@@ -213,7 +213,6 @@ data class PlasmaBolt(
   val explosive: Boolean = false,
   val vfxSheet: VfxSheet? = null,
   val vfxAge: Float = 0f,
-  val hitIds: MutableSet<Int> = mutableSetOf(),
 )
 
 data class CyberSpider(
@@ -308,6 +307,7 @@ data class HudSnapshot(
   val musicEnabled: Boolean = true,
   val nowPlayingTrack: String? = null,
   val isNewHighScore: Boolean = false,
+  val showWaveBanner: Boolean = false,
 )
 
 data class MusicUiState(

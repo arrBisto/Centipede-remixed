@@ -33,6 +33,12 @@ class CyberHaptics(context: Context) {
   @Volatile
   private var lastHitHapticMs = 0L
 
+  @Volatile
+  private var lastExplosionHapticMs = 0L
+
+  @Volatile
+  private var lastSplitHapticMs = 0L
+
   fun uiTap() {
     if (!enabled) return
     oneShot(durationMs = 14L, amplitude = 115)
@@ -67,6 +73,9 @@ class CyberHaptics(context: Context) {
 
   fun explosion() {
     if (!enabled) return
+    val now = System.currentTimeMillis()
+    if (now - lastExplosionHapticMs < 170L) return
+    lastExplosionHapticMs = now
     waveform(
       timings = longArrayOf(0L, 28L, 18L, 36L),
       amplitudes = intArrayOf(0, 215, 0, 140),
@@ -75,6 +84,9 @@ class CyberHaptics(context: Context) {
 
   fun centipedeSplit() {
     if (!enabled) return
+    val now = System.currentTimeMillis()
+    if (now - lastSplitHapticMs < 190L) return
+    lastSplitHapticMs = now
     waveform(
       timings = longArrayOf(0L, 22L, 22L, 34L, 18L, 24L),
       amplitudes = intArrayOf(0, 180, 0, 240, 0, 130),
@@ -115,38 +127,44 @@ class CyberHaptics(context: Context) {
 
   private fun oneShot(durationMs: Long, amplitude: Int) {
     val vib = vibrator ?: return
-    executor.execute {
-      try {
-        if (!vib.hasVibrator()) return@execute
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          val amp = if (vib.hasAmplitudeControl()) amplitude.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
-          vib.vibrate(VibrationEffect.createOneShot(durationMs, amp))
-        } else {
-          @Suppress("DEPRECATION")
-          vib.vibrate(durationMs)
+    try {
+      executor.execute {
+        try {
+          if (!vib.hasVibrator()) return@execute
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val amp = if (vib.hasAmplitudeControl()) amplitude.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+            vib.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+          } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(durationMs)
+          }
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
       }
+    } catch (_: Exception) {
     }
   }
 
   private fun waveform(timings: LongArray, amplitudes: IntArray) {
     val vib = vibrator ?: return
-    executor.execute {
-      try {
-        if (!vib.hasVibrator()) return@execute
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          if (vib.hasAmplitudeControl()) {
-            vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+    try {
+      executor.execute {
+        try {
+          if (!vib.hasVibrator()) return@execute
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (vib.hasAmplitudeControl()) {
+              vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+              vib.vibrate(VibrationEffect.createWaveform(timings, -1))
+            }
           } else {
-            vib.vibrate(VibrationEffect.createWaveform(timings, -1))
+            @Suppress("DEPRECATION")
+            vib.vibrate(timings, -1)
           }
-        } else {
-          @Suppress("DEPRECATION")
-          vib.vibrate(timings, -1)
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
       }
+    } catch (_: Exception) {
     }
   }
 }

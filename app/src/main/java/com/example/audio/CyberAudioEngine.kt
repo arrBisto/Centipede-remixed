@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.media.SoundPool
 import android.util.Log
 import com.example.R
+import java.util.concurrent.Executors
 import kotlin.random.Random
 
 class CyberAudioEngine(private val context: Context) {
@@ -17,6 +18,10 @@ class CyberAudioEngine(private val context: Context) {
   }
 
   private val soundPool: SoundPool
+  private val sfxExecutor =
+    Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "cyber-sfx").apply { isDaemon = true }
+    }
   private val laserId: Int
   private val mushroomHitId: Int
   private val explosionId: Int
@@ -64,8 +69,10 @@ class CyberAudioEngine(private val context: Context) {
 
   var onTrackChanged: ((String?) -> Unit)? = null
 
-  private var lastLaserMs: Long = 0L
-  private var lastHitMs: Long = 0L
+  @Volatile private var lastLaserMs: Long = 0L
+  @Volatile private var lastHitMs: Long = 0L
+  @Volatile private var lastExplosionMs: Long = 0L
+  @Volatile private var lastSplitMs: Long = 0L
 
   init {
     val sfxAttrs =
@@ -408,13 +415,28 @@ class CyberAudioEngine(private val context: Context) {
     customPlayer = null
   }
 
+  private fun safePlay(soundId: Int, volume: Float, priority: Int, rate: Float = 1.0f) {
+    if (soundId == 0) return
+    val v = volume.coerceIn(0f, 1f)
+    if (v <= 0.005f) return
+    try {
+      sfxExecutor.execute {
+        try {
+          soundPool.play(soundId, v, v, priority, 0, rate)
+        } catch (e: Exception) {
+          Log.w(TAG, "SoundPool play failed (id=$soundId)", e)
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
   fun playLaser() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
     val now = System.currentTimeMillis()
     if (now - lastLaserMs < 95L) return
     lastLaserMs = now
-    val v = 0.28f * sfxVolume
-    soundPool.play(laserId, v, v, 1, 0, 0.98f + (now % 5) * 0.01f)
+    safePlay(laserId, 0.28f * sfxVolume, priority = 1, rate = 0.98f + (now % 5) * 0.01f)
   }
 
   fun playMushroomHit() {
@@ -422,50 +444,53 @@ class CyberAudioEngine(private val context: Context) {
     val now = System.currentTimeMillis()
     if (now - lastHitMs < 48L) return
     lastHitMs = now
-    val v = 0.45f * sfxVolume
-    soundPool.play(mushroomHitId, v, v, 1, 0, 0.96f + (now % 9) * 0.01f)
+    safePlay(mushroomHitId, 0.45f * sfxVolume, priority = 1, rate = 0.96f + (now % 9) * 0.01f)
   }
 
   fun playExplosion() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.72f * sfxVolume
-    soundPool.play(explosionId, v, v, 2, 0, 1.0f)
+    val now = System.currentTimeMillis()
+    if (now - lastExplosionMs < 90L) return
+    lastExplosionMs = now
+    safePlay(explosionId, 0.72f * sfxVolume, priority = 2)
   }
 
   fun playSplit() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.65f * sfxVolume
-    soundPool.play(splitId, v, v, 2, 0, 1.0f)
+    val now = System.currentTimeMillis()
+    if (now - lastSplitMs < 100L) return
+    lastSplitMs = now
+    safePlay(splitId, 0.65f * sfxVolume, priority = 2)
   }
 
   fun playShieldHit() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.85f * sfxVolume
-    soundPool.play(shieldHitId, v, v, 3, 0, 1.0f)
+    safePlay(shieldHitId, 0.85f * sfxVolume, priority = 3)
   }
 
   fun playWaveClear() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.78f * sfxVolume
-    soundPool.play(waveClearId, v, v, 3, 0, 1.0f)
+    safePlay(waveClearId, 0.78f * sfxVolume, priority = 3)
   }
 
   fun playPowerStart() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.82f * sfxVolume
-    soundPool.play(powerStartId, v, v, 3, 0, 1.0f)
+    safePlay(powerStartId, 0.82f * sfxVolume, priority = 3)
   }
 
   fun playFleaDrop() {
     if (!sfxEnabled || sfxVolume <= 0.01f) return
-    val v = 0.55f * sfxVolume
-    soundPool.play(fleaDropId, v, v, 2, 0, 1.0f)
+    safePlay(fleaDropId, 0.55f * sfxVolume, priority = 2)
   }
 
   fun release() {
     releaseCustomPlayer()
     releaseMenuPlayer()
     releaseGamePlayer()
+    try {
+      sfxExecutor.shutdownNow()
+    } catch (_: Exception) {
+    }
     soundPool.release()
   }
 }

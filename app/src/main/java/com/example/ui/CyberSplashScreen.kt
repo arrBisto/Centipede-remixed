@@ -51,21 +51,30 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -81,6 +90,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private data class SplashRipple(val x: Float, val y: Float, val createdAt: Float)
@@ -88,8 +98,8 @@ private data class SplashRipple(val x: Float, val y: Float, val createdAt: Float
 @Composable
 fun CyberSplashScreen(
   hud: HudSnapshot,
-  elapsedSec: Float,
-  frameTick: Long,
+  elapsedSecProvider: () -> Float,
+  frameTickProvider: () -> Long,
   onStartClick: () -> Unit,
   onToggleSound: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -100,7 +110,8 @@ fun CyberSplashScreen(
   var ripple by remember { mutableStateOf<SplashRipple?>(null) }
 
   val infiniteTransition = rememberInfiniteTransition(label = "splash_cinematic")
-  val heroScale by
+  // Keep animated values as State<Float> so reading them in graphicsLayer/Canvas avoids 60 FPS recomposition
+  val heroScale =
     infiniteTransition.animateFloat(
       initialValue = 1.03f,
       targetValue = 1.12f,
@@ -111,7 +122,7 @@ fun CyberSplashScreen(
         ),
       label = "hero_scale",
     )
-  val heroDriftX by
+  val heroDriftX =
     infiniteTransition.animateFloat(
       initialValue = -16f,
       targetValue = 16f,
@@ -122,7 +133,7 @@ fun CyberSplashScreen(
         ),
       label = "hero_drift_x",
     )
-  val heroDriftY by
+  val heroDriftY =
     infiniteTransition.animateFloat(
       initialValue = -10f,
       targetValue = 12f,
@@ -133,7 +144,7 @@ fun CyberSplashScreen(
         ),
       label = "hero_drift_y",
     )
-  val energyPulse by
+  val energyPulse =
     infiniteTransition.animateFloat(
       initialValue = 0.55f,
       targetValue = 1.0f,
@@ -144,7 +155,7 @@ fun CyberSplashScreen(
         ),
       label = "energy_pulse",
     )
-  val logoFloat by
+  val logoFloat =
     infiniteTransition.animateFloat(
       initialValue = -5f,
       targetValue = 5f,
@@ -155,7 +166,7 @@ fun CyberSplashScreen(
         ),
       label = "logo_float",
     )
-  val logoBreath by
+  val logoBreath =
     infiniteTransition.animateFloat(
       initialValue = 0.985f,
       targetValue = 1.028f,
@@ -166,43 +177,24 @@ fun CyberSplashScreen(
         ),
       label = "logo_breath",
     )
-  val emberClock by
-    infiniteTransition.animateFloat(
-      initialValue = 0f,
-      targetValue = 1f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 8000, easing = LinearEasing),
-          repeatMode = RepeatMode.Restart,
-        ),
-      label = "ember_clock",
-    )
-
-  // Periodic dramatic purple lightning flash synced to upper boss artwork
-  val lightningCycle = (elapsedSec % 5.4f)
-  val lightningFlash =
-    when {
-      lightningCycle in 0.12f..0.24f -> ((lightningCycle - 0.12f) / 0.12f).let { sin(it * PI.toFloat()) } * 0.52f
-      lightningCycle in 0.30f..0.48f -> ((lightningCycle - 0.30f) / 0.18f).let { sin(it * PI.toFloat()) } * 0.68f
-      lightningCycle in 2.80f..2.94f -> ((lightningCycle - 2.80f) / 0.14f).let { sin(it * PI.toFloat()) } * 0.38f
-      else -> 0f
-    }
 
   val startInteraction = remember { MutableInteractionSource() }
   val startPressed by startInteraction.collectIsPressedAsState()
-  val startScale by animateFloatAsState(
-    targetValue = if (startPressed) 0.94f else 1f + (energyPulse - 0.77f) * 0.045f,
-    animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-    label = "start_scale",
-  )
+  val startPressScale =
+    animateFloatAsState(
+      targetValue = if (startPressed) 0.94f else 1f,
+      animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+      label = "start_scale",
+    )
 
   val settingsInteraction = remember { MutableInteractionSource() }
   val settingsPressed by settingsInteraction.collectIsPressedAsState()
-  val settingsScale by animateFloatAsState(
-    targetValue = if (settingsPressed) 0.93f else 1f,
-    animationSpec = spring(dampingRatio = 0.6f, stiffness = 550f),
-    label = "settings_scale",
-  )
+  val settingsScale =
+    animateFloatAsState(
+      targetValue = if (settingsPressed) 0.93f else 1f,
+      animationSpec = spring(dampingRatio = 0.6f, stiffness = 550f),
+      label = "settings_scale",
+    )
 
   val vignetteBrush =
     remember {
@@ -227,7 +219,7 @@ fun CyberSplashScreen(
           while (true) {
             awaitPointerEventScope {
               val down = awaitFirstDown(requireUnconsumed = false)
-              ripple = SplashRipple(down.position.x, down.position.y, elapsedSec)
+              ripple = SplashRipple(down.position.x, down.position.y, elapsedSecProvider())
               onSplashTapHaptic()
               waitForUpOrCancellation()
             }
@@ -243,10 +235,10 @@ fun CyberSplashScreen(
         Modifier
           .fillMaxSize()
           .graphicsLayer {
-            scaleX = heroScale
-            scaleY = heroScale
-            translationX = heroDriftX
-            translationY = heroDriftY
+            scaleX = heroScale.value
+            scaleY = heroScale.value
+            translationX = heroDriftX.value
+            translationY = heroDriftY.value
           },
     )
 
@@ -261,7 +253,17 @@ fun CyberSplashScreen(
     // 2. Fast Cinematic VFX Canvas: green plasma beam shimmer, lightning flashes, rising embers, tap shockwaves
     Canvas(modifier = Modifier.fillMaxSize()) {
       @Suppress("UNUSED_VARIABLE")
-      val tick = frameTick
+      val tick = frameTickProvider()
+      val elapsedSec = elapsedSecProvider()
+      val emberClock = (elapsedSec * 0.125f) % 1f
+      val lightningCycle = (elapsedSec % 5.4f)
+      val lightningFlash =
+        when {
+          lightningCycle in 0.12f..0.24f -> ((lightningCycle - 0.12f) / 0.12f).let { sin(it * PI.toFloat()) } * 0.52f
+          lightningCycle in 0.30f..0.48f -> ((lightningCycle - 0.30f) / 0.18f).let { sin(it * PI.toFloat()) } * 0.68f
+          lightningCycle in 2.80f..2.94f -> ((lightningCycle - 2.80f) / 0.14f).let { sin(it * PI.toFloat()) } * 0.38f
+          else -> 0f
+        }
       val w = size.width
       val h = size.height
 
@@ -431,16 +433,16 @@ fun CyberSplashScreen(
 
         // Animated New Metallic Logo with Green Crack Glow, Purple Arc VFX & Particle Aura
         AnimatedTitleLogo(
-          elapsedSec = elapsedSec,
-          energyPulse = energyPulse,
+          elapsedSecProvider = elapsedSecProvider,
+          energyPulseProvider = { energyPulse.value },
           modifier =
             Modifier
               .fillMaxWidth()
               .widthIn(max = 460.dp)
               .graphicsLayer {
-                translationY = logoFloat
-                scaleX = logoBreath
-                scaleY = logoBreath
+                translationY = logoFloat.value
+                scaleX = logoBreath.value
+                scaleY = logoBreath.value
               },
         )
 
@@ -509,8 +511,9 @@ fun CyberSplashScreen(
               Modifier
                 .weight(1.22f)
                 .graphicsLayer {
-                  scaleX = startScale
-                  scaleY = startScale
+                  val s = if (startPressed) startPressScale.value else 1f + (energyPulse.value - 0.77f) * 0.045f
+                  scaleX = s
+                  scaleY = s
                 }
                 .aspectRatio(307f / 126f)
                 .clickable(
@@ -535,8 +538,8 @@ fun CyberSplashScreen(
               Modifier
                 .weight(1f)
                 .graphicsLayer {
-                  scaleX = settingsScale
-                  scaleY = settingsScale
+                  scaleX = settingsScale.value
+                  scaleY = settingsScale.value
                 }
                 .aspectRatio(309f / 126f)
                 .clickable(
@@ -569,77 +572,110 @@ fun CyberSplashScreen(
   }
 }
 
-@Composable
-private fun AnimatedTitleLogo(
-  elapsedSec: Float,
-  energyPulse: Float,
-  modifier: Modifier = Modifier,
-) {
-  val logoPainter = painterResource(R.drawable.img_title_logo)
-  val density = LocalDensity.current
-  val outlinePx = remember(density) { with(density) { 2.4.dp.toPx() } }
-
-  // Guaranteed solid-black silhouette filter preserving exact PNG alpha on every Android GPU
-  val blackSilhouetteFilter =
-    remember {
-      ColorFilter.colorMatrix(
-        ColorMatrix(
-          floatArrayOf(
-            0f, 0f, 0f, 0f, 0f,
-            0f, 0f, 0f, 0f, 0f,
-            0f, 0f, 0f, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f,
-          )
+private fun bakeBlackOutlinedLogo(source: ImageBitmap, padPx: Int = 8): ImageBitmap {
+  val w = (source.width + padPx * 2).coerceAtLeast(1)
+  val h = (source.height + padPx * 2).coerceAtLeast(1)
+  val result = ImageBitmap(w, h)
+  val canvas = ComposeCanvas(result)
+  val blackFilter =
+    ColorFilter.colorMatrix(
+      ColorMatrix(
+        floatArrayOf(
+          0f, 0f, 0f, 0f, 0f,
+          0f, 0f, 0f, 0f, 0f,
+          0f, 0f, 0f, 0f, 0f,
+          0f, 0f, 0f, 1f, 0f,
         )
       )
-    }
-
-  val outlineOffsets =
-    remember(outlinePx) {
-      val d = outlinePx * 0.7071f
-      listOf(
-        Offset(-outlinePx, 0f),
-        Offset(outlinePx, 0f),
-        Offset(0f, -outlinePx),
-        Offset(0f, outlinePx),
-        Offset(-d, -d),
-        Offset(d, -d),
-        Offset(-d, d),
-        Offset(d, d),
+    )
+  val dstSize = IntSize(source.width.coerceAtLeast(1), source.height.coerceAtLeast(1))
+  val d = padPx * 0.7071f
+  val offsetsX = floatArrayOf(-padPx.toFloat(), padPx.toFloat(), 0f, 0f, -d, d, -d, d)
+  val offsetsY = floatArrayOf(0f, 0f, -padPx.toFloat(), padPx.toFloat(), -d, -d, d, d)
+  CanvasDrawScope().draw(
+    density = Density(1f),
+    layoutDirection = LayoutDirection.Ltr,
+    canvas = canvas,
+    size = Size(w.toFloat(), h.toFloat()),
+  ) {
+    for (i in 0 until 8) {
+      drawImage(
+        image = source,
+        dstOffset = IntOffset((padPx + offsetsX[i]).roundToInt(), (padPx + offsetsY[i]).roundToInt()),
+        dstSize = dstSize,
+        filterQuality = FilterQuality.Low,
+        colorFilter = blackFilter,
       )
     }
+    drawImage(
+      image = source,
+      dstOffset = IntOffset(padPx, padPx),
+      dstSize = dstSize,
+      filterQuality = FilterQuality.Low,
+    )
+  }
+  return result
+}
+
+@Composable
+private fun AnimatedTitleLogo(
+  elapsedSecProvider: () -> Float,
+  energyPulseProvider: () -> Float,
+  modifier: Modifier = Modifier,
+) {
+  val logoBitmap = ImageBitmap.imageResource(R.drawable.img_title_logo)
+  // Pre-bake black silhouette outline once (replaces 9 overlapping 1197x444 Image layers with 1 blit)
+  val logoOutlined = remember(logoBitmap) { bakeBlackOutlinedLogo(logoBitmap, padPx = 8) }
+
+  val rayPath = remember { Path() }
+  val logoArcPath = remember { Path() }
+  val brushCache = remember {
+    object {
+      var w: Float = -1f
+      var h: Float = -1f
+      var primary: Brush? = null
+      var secondary: Brush? = null
+    }
+  }
 
   Box(
-    modifier = modifier.aspectRatio(1197f / 444f),
+    modifier = modifier.aspectRatio(1213f / 460f),
     contentAlignment = Alignment.Center,
   ) {
     // 360-degree green god rays bursting out behind the logo in all directions (no circular aura)
     Canvas(modifier = Modifier.fillMaxSize()) {
+      val elapsedSec = elapsedSecProvider()
+      val energyPulse = energyPulseProvider()
       val cx = size.width * 0.5f
       val cy = size.height * 0.48f
       val maxRayLen = size.width * 0.96f
       val baseRotation = elapsedSec * 0.14f
       val rayCount = 24
 
-      val rayBrush =
-        Brush.radialGradient(
-          0.0f to Color(0xFFD8FF9A).copy(alpha = 0.62f),
-          0.22f to ToxicGreen.copy(alpha = 0.50f),
-          0.55f to Color(0xFF1ED760).copy(alpha = 0.22f),
-          1.0f to Color.Transparent,
-          center = Offset(cx, cy),
-          radius = maxRayLen,
-        )
-
-      val secondaryRayBrush =
-        Brush.radialGradient(
-          0.0f to Color(0xFFB8FF80).copy(alpha = 0.40f),
-          0.28f to ToxicGreen.copy(alpha = 0.28f),
-          0.70f to Color(0xFF00C853).copy(alpha = 0.10f),
-          1.0f to Color.Transparent,
-          center = Offset(cx, cy),
-          radius = maxRayLen * 0.85f,
-        )
+      if (size.width != brushCache.w || size.height != brushCache.h || brushCache.primary == null || brushCache.secondary == null) {
+        brushCache.w = size.width
+        brushCache.h = size.height
+        brushCache.primary =
+          Brush.radialGradient(
+            0.0f to Color(0xFFD8FF9A).copy(alpha = 0.62f),
+            0.22f to ToxicGreen.copy(alpha = 0.50f),
+            0.55f to Color(0xFF1ED760).copy(alpha = 0.22f),
+            1.0f to Color.Transparent,
+            center = Offset(cx, cy),
+            radius = maxRayLen.coerceAtLeast(1f),
+          )
+        brushCache.secondary =
+          Brush.radialGradient(
+            0.0f to Color(0xFFB8FF80).copy(alpha = 0.40f),
+            0.28f to ToxicGreen.copy(alpha = 0.28f),
+            0.70f to Color(0xFF00C853).copy(alpha = 0.10f),
+            1.0f to Color.Transparent,
+            center = Offset(cx, cy),
+            radius = (maxRayLen * 0.85f).coerceAtLeast(1f),
+          )
+      }
+      val rayBrush = brushCache.primary ?: return@Canvas
+      val secondaryRayBrush = brushCache.secondary ?: return@Canvas
 
       for (i in 0 until rayCount) {
         val isPrimary = i % 2 == 0
@@ -652,13 +688,11 @@ private fun AnimatedTitleLogo(
         val rayLen = maxRayLen * lengthFactor
         val halfSpread = if (isPrimary) 0.052f + (i % 3) * 0.016f else 0.028f + (i % 2) * 0.014f
 
-        val rayPath =
-          Path().apply {
-            moveTo(cx, cy)
-            lineTo(cx + cos(angle - halfSpread) * rayLen, cy + sin(angle - halfSpread) * rayLen)
-            lineTo(cx + cos(angle + halfSpread) * rayLen, cy + sin(angle + halfSpread) * rayLen)
-            close()
-          }
+        rayPath.reset()
+        rayPath.moveTo(cx, cy)
+        rayPath.lineTo(cx + cos(angle - halfSpread) * rayLen, cy + sin(angle - halfSpread) * rayLen)
+        rayPath.lineTo(cx + cos(angle + halfSpread) * rayLen, cy + sin(angle + halfSpread) * rayLen)
+        rayPath.close()
 
         drawPath(
           path = rayPath,
@@ -668,26 +702,9 @@ private fun AnimatedTitleLogo(
       }
     }
 
-    // Crisp black silhouette outline behind the metallic logo so it pops sharply over the god rays
-    for (offset in outlineOffsets) {
-      Image(
-        painter = logoPainter,
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
-        colorFilter = blackSilhouetteFilter,
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-              translationX = offset.x
-              translationY = offset.y
-            },
-      )
-    }
-
-    // Extracted sharp metallic CENTIPEDE REMIXED logo image
+    // Single pre-baked black-outlined metallic CENTIPEDE REMIXED logo image
     Image(
-      painter = logoPainter,
+      bitmap = logoOutlined,
       contentDescription = "Centipede Remixed",
       contentScale = ContentScale.Fit,
       modifier = Modifier.fillMaxSize(),
@@ -695,31 +712,30 @@ private fun AnimatedTitleLogo(
 
     // Foreground animated VFX: purple electric arcs on REMIXED + rising sparks
     Canvas(modifier = Modifier.fillMaxSize()) {
+      val elapsedSec = elapsedSecProvider()
       val w = size.width
       val h = size.height
       val flicker = (0.65f + 0.35f * sin(elapsedSec * 23f) * cos(elapsedSec * 11f)).coerceIn(0.3f, 1f)
 
-      val arcPath =
-        Path().apply {
-          val startX = w * 0.30f
-          val endX = w * 0.70f
-          val baseY = h * 0.80f
-          val steps = 10
-          moveTo(startX, baseY)
-          for (s in 1 until steps) {
-            val px = startX + (endX - startX) * (s / steps.toFloat())
-            val jitter = sin(elapsedSec * 42f + s * 3.7f) * (h * 0.032f)
-            lineTo(px, baseY + jitter)
-          }
-          lineTo(endX, baseY)
-        }
+      logoArcPath.reset()
+      val startX = w * 0.30f
+      val endX = w * 0.70f
+      val baseY = h * 0.80f
+      val steps = 10
+      logoArcPath.moveTo(startX, baseY)
+      for (s in 1 until steps) {
+        val px = startX + (endX - startX) * (s / steps.toFloat())
+        val jitter = sin(elapsedSec * 42f + s * 3.7f) * (h * 0.032f)
+        logoArcPath.lineTo(px, baseY + jitter)
+      }
+      logoArcPath.lineTo(endX, baseY)
       drawPath(
-        path = arcPath,
+        path = logoArcPath,
         color = Color(0xFFD27BFF).copy(alpha = 0.45f * flicker),
         style = Stroke(width = 3.2f),
       )
       drawPath(
-        path = arcPath,
+        path = logoArcPath,
         color = Color.White.copy(alpha = 0.28f * flicker),
         style = Stroke(width = 1.2f),
       )

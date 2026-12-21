@@ -31,16 +31,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -72,9 +71,9 @@ fun TopCyberHud(
 ) {
   val fmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
   val pulseTransition = rememberInfiniteTransition(label = "hud_score_pulse")
-  val glowPulse by
+  val glowPulse =
     pulseTransition.animateFloat(
-      initialValue = 0.72f,
+      initialValue = 0.84f,
       targetValue = 1.0f,
       animationSpec =
         infiniteRepeatable(
@@ -147,6 +146,7 @@ fun TopCyberHud(
           maxLines = 1,
           modifier =
             Modifier
+              .width(62.dp)
               .clip(RoundedCornerShape(4.dp))
               .background(Color(0xFF3E1306))
               .border(1.dp, PlasmaAmber, RoundedCornerShape(4.dp))
@@ -226,14 +226,15 @@ fun TopCyberHud(
                   letterSpacing = 1.0.sp,
                   shadow =
                     Shadow(
-                      color = ToxicGreen.copy(alpha = 0.90f * glowPulse),
+                      color = ToxicGreen.copy(alpha = 0.78f),
                       offset = Offset.Zero,
-                      blurRadius = 14f,
+                      blurRadius = 10f,
                     ),
                 ),
               color = Color(0xFFD6FFE5),
               maxLines = 1,
               softWrap = false,
+              modifier = Modifier.graphicsLayer { alpha = glowPulse.value },
             )
           }
 
@@ -276,15 +277,16 @@ fun TopCyberHud(
                   letterSpacing = 0.6.sp,
                   shadow =
                     Shadow(
-                      color = Color(0xFFFF5E2E).copy(alpha = 0.88f * glowPulse),
+                      color = Color(0xFFFF5E2E).copy(alpha = 0.76f),
                       offset = Offset.Zero,
-                      blurRadius = 10f,
+                      blurRadius = 8f,
                     ),
                 ),
               color = Color(0xFFFFDCCF),
               maxLines = 1,
               softWrap = false,
               overflow = TextOverflow.Clip,
+              modifier = Modifier.graphicsLayer { alpha = glowPulse.value },
             )
           }
         }
@@ -358,7 +360,7 @@ fun BottomCyberHud(
     }
 
   val pulse = rememberInfiniteTransition(label = "hull_pulse")
-  val criticalPulse by
+  val criticalPulse =
     pulse.animateFloat(
       initialValue = 0.7f,
       targetValue = 1.0f,
@@ -430,7 +432,7 @@ fun BottomCyberHud(
             Modifier
               .fillMaxWidth()
               .aspectRatio(596f / 106f)
-              .alpha(if (hud.shieldPercent in 1..39) criticalPulse else 1f),
+              .graphicsLayer { alpha = if (hud.shieldPercent in 1..39) criticalPulse.value else 1f },
           contentAlignment = Alignment.Center,
         ) {
           Image(
@@ -453,11 +455,12 @@ fun BottomCyberHud(
         )
       }
 
-      // Weapon Tier Readout
+      // Weapon Tier Readout (fixed width prevents HUD relayout every 0.5s tick)
       Column(
         horizontalAlignment = Alignment.End,
         modifier =
           Modifier
+            .width(96.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(Color(0xFF0A111A))
             .border(1.dp, CyberSteelBorder, RoundedCornerShape(6.dp))

@@ -204,4 +204,44 @@ class CyberpedeEngineTest {
     assertEquals(com.example.game.WeaponType.TWIN_PLASMA, engine.activeWeapon)
     assertEquals(0f, engine.weaponTimer, 0.001f)
   }
+
+  @Test
+  fun allWeaponCrates_stressRunEnforcesCapsAndHandlesNonFiniteInputs() {
+    val engine = createEngine()
+    engine.startNewGame()
+
+    val seenWeapons = mutableSetOf<com.example.game.WeaponType>()
+    repeat(12) { idx ->
+      engine.droppedCrates.add(
+        com.example.game.DroppedCrate(
+          id = 1200 + idx,
+          type = com.example.game.CrateType.WEAPON,
+          x = engine.playerX,
+          y = engine.playerY - 2.2f,
+        )
+      )
+      // Mix in non-finite inputs to verify engine never propagates NaN/Infinity
+      engine.movePlayerByDelta(Float.NaN, Float.POSITIVE_INFINITY)
+      engine.step(Float.NaN)
+      repeat(24) {
+        engine.step(0.016f)
+        assertTrue(engine.particles.size <= 64)
+        assertTrue(engine.shockwaves.size <= 6)
+        assertTrue(engine.scorches.size <= 8)
+        assertTrue(engine.vfxEffects.size <= 6)
+        assertTrue(engine.chainArcs.size <= 4)
+        assertTrue(engine.callouts.size <= 24)
+        assertTrue(engine.playerX.isFinite() && engine.playerY.isFinite())
+      }
+      if (engine.activeWeapon != com.example.game.WeaponType.TWIN_PLASMA) {
+        seenWeapons.add(engine.activeWeapon)
+      }
+      // Keep wave alive for further weapon cycling
+      if (engine.phase == GamePhase.GAME_OVER) {
+        engine.startNewGame()
+      }
+    }
+
+    assertEquals(setOf(com.example.game.WeaponType.THUNDER_ARC), seenWeapons)
+  }
 }
